@@ -52,6 +52,8 @@ Admin > Account and backup downloads everything as `store-backup-DATE.sql.gz`. T
 
 The six starter products show retail prices found online in December 2026. Replace them with your own rates in Admin > Products.
 
+Their descriptions, features, specifications and directions come from the packs and the makers' websites. Check them against the packs you sell.
+
 Photos in `public/img/products/`:
 
 - Colgate, Lux and Garnier: Open Beauty Facts contributors, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), cropped and backgrounds removed.

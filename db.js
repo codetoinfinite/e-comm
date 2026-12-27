@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS products (
   category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
   brand_id INTEGER REFERENCES brands(id) ON DELETE SET NULL,
   pack TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+  features TEXT NOT NULL DEFAULT '', specs TEXT NOT NULL DEFAULT '', how_to TEXT NOT NULL DEFAULT '',
   price INTEGER, mrp INTEGER, stock INTEGER CHECK (stock IS NULL OR stock >= 0),
   min_qty INTEGER NOT NULL DEFAULT 1 CHECK (min_qty >= 1),
   featured INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
@@ -196,7 +197,51 @@ function demoDetails() {
   ]).concat([["INSERT OR IGNORE INTO settings VALUES ('demo_details', '1')", []]]);
 }
 
+/** Features, specifications and directions for the starter products, from their packs and the makers' websites. Skips any product the owner has already filled in. */
+function demoInfo() {
+  return [
+    ['colgate-toothpaste', 'Colgate Active Salt Toothpaste', 'Anticavity toothpaste with salt, for healthy teeth and gums.',
+      'Colgate Active Salt is an everyday anticavity toothpaste made with salt, a familiar ingredient in Indian oral care. It cleans teeth and helps keep gums healthy.\n\nThe 200 g carton is a family size.',
+      ['Made with active salt', 'Anticavity toothpaste with fluoride', 'For healthy teeth and gums', 'Family-size 200 g pack'],
+      ['Variant: Active Salt', 'Form: Paste', 'Contains fluoride: Yes', 'Used for: Daily brushing', 'Maker: Colgate-Palmolive (India)'],
+      ['Put a pea-sized amount on a toothbrush.', 'Brush all your teeth thoroughly, at least twice a day.', 'Spit out and rinse. Do not swallow.', 'Help young children to brush, and follow the age advice on the pack.']],
+    ['lux-bath-soap', 'Lux Even-Toned Glow Rose Soap', 'Rose bath soap with vitamin C and E.',
+      'Lux Even-Toned Glow is a rose-scented bath soap with vitamin C and vitamin E, from the Lux Advanced range. It is made for daily bathing.',
+      ['Rose fragrance', 'With vitamin C and vitamin E', 'From the Lux Advanced range', 'For everyday bathing'],
+      ['Variant: Even-Toned Glow, Rose', 'Form: Bar', 'Fragrance: Rose', 'Used for: Body', 'Maker: Hindustan Unilever'],
+      ['Wet your skin and the soap.', 'Work up a lather and spread it over your body.', 'Rinse well with water.', 'Keep the soap dry between uses so it lasts longer.']],
+    ['wheel-detergent-soap', 'Active Wheel 2 in 1 Detergent Bar', 'Detergent bar for washing clothes by hand.',
+      'Active Wheel 2 in 1 is a low-priced detergent bar for washing clothes by hand. The green pack has a lemon and jasmine fragrance.',
+      ['For washing clothes by hand', 'Lemon and jasmine fragrance', 'Rubs straight onto collars, cuffs and stains', 'Low price per bar'],
+      ['Variant: 2 in 1, green pack', 'Form: Bar', 'Fragrance: Lemon and jasmine', 'Used for: Hand wash', 'Maker: Hindustan Unilever'],
+      ['Wet the clothes and the bar.', 'Rub the bar on the cloth, with more on collars, cuffs and stains.', 'Scrub by hand or with a brush.', 'Rinse in clean water until the foam is gone.']],
+    ['ariel-detergent-powder', 'Ariel Complete Detergent Powder', 'Detergent powder for semi-automatic machines and hand wash.',
+      'Ariel Complete is a detergent powder for semi-automatic washing machines and hand washing. It is made to remove tough stains and keep colours bright.\n\nThis is an offer pack: 1 kg with 500 g free, 1.5 kg in all.',
+      ['For semi-automatic machines and hand wash', 'Made to remove tough stains', 'Helps keep colours bright', '500 g free with 1 kg'],
+      ['Variant: Complete', 'Form: Powder', 'Total weight: 1.5 kg', 'Used for: Semi-automatic machine, hand wash', 'Maker: Procter & Gamble'],
+      ['Semi-automatic machine: 2 scoops for a normal load, 3 for a heavy load.', 'Hand wash: 1 scoop for a normal load, 1½ for a heavy load.', 'Dissolve the powder in water, then add the clothes.', 'Check the care label on each garment, and rinse well.']],
+    ['garnier-hair-dye', 'Garnier Color Naturals, 1 Natural Black', 'Permanent hair colour cream with no ammonia. Do an allergy test before use, as the pack says, and follow the leaflet in the pack.',
+      'Garnier Color Naturals is a permanent hair colour cream with no ammonia, in shade 1, Natural Black. The pack states 100% grey coverage and up to 10 weeks of intense colour.\n\n**Important:** hair colour can cause an allergic reaction. Do the allergy test 24 hours before each use, as the pack says, and follow the leaflet inside.',
+      ['No ammonia', '100% grey coverage', 'Up to 10 weeks of intense colour', 'With natural oils', 'Vegan formula'],
+      ['Shade: 1 Natural Black', 'Form: Cream', 'Colour type: Permanent', 'Ammonia: No', 'Range: Color Naturals Crème Riche', "Maker: L'Oréal India (Garnier)"],
+      ['Do the allergy test 24 hours before, and stop if your skin reacts.', 'Wear the gloves. Mix equal parts of developer and colour cream in a non-metal bowl.', 'Apply to dry hair, and leave it on for the time given in the leaflet.', 'Rinse until the water runs clear. Keep it away from your eyes, and do not use it on eyebrows or eyelashes.']],
+    ['ponds-face-wash', "Pond's Bright Beauty Face Wash", 'Anti-dullness face wash with niacinamide (vitamin B3).',
+      "Pond's Bright Beauty is an anti-dullness face wash with niacinamide, also called vitamin B3. It lifts away dirt and dead skin cells for a fresher, brighter look.",
+      ['With niacinamide (vitamin B3)', 'Anti-dullness face wash', 'Helps remove dead skin cells', 'For use morning and night'],
+      ['Variant: Bright Beauty, Anti-Dullness', 'Form: Face wash', 'Key ingredient: Niacinamide (vitamin B3)', 'Used for: Face', 'Maker: Hindustan Unilever'],
+      ['Wet your face.', 'Work a small amount into a lather in your palms.', 'Massage gently over your face, avoiding your eyes.', 'Rinse well and pat dry. Use morning and night.']],
+  ].map(([slug, name, old, text, ...lists]) => [
+    "UPDATE products SET description = CASE description WHEN ? THEN ? ELSE description END, features = ?, specs = ?, how_to = ? WHERE slug = ? AND name = ? AND features = '' AND specs = '' AND how_to = ''",
+    [old, text, ...lists.map(l => l.join('\n')), slug, name],
+  ]).concat([["INSERT OR IGNORE INTO settings VALUES ('demo_info', '1')", []]]);
+}
+
 await client.batch(SCHEMA.split(';\n').map(x => x.trim()).filter(Boolean), 'write');
+// Databases made before these columns existed. Another instance may add them at the same moment.
+const columns = (await all('PRAGMA table_info(products)')).map(c => c.name);
+for (const c of ['features', 'specs', 'how_to']) {
+  if (!columns.includes(c)) await run(`ALTER TABLE products ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`).catch(e => { if (!/duplicate column/i.test(e.message)) throw e; });
+}
 const ready = () => get("SELECT (SELECT count(*) FROM settings WHERE key = 'seeded') seeded, (SELECT count(*) FROM users) users");
 const first = await ready();
 if (!first.seeded || !first.users) await tx(async () => {
@@ -208,4 +253,5 @@ if (!first.seeded || !first.users) await tx(async () => {
   if (!process.env.ADMIN_PASSWORD) console.log(`\n  Admin login created: admin / ${pass}\n  Change it in Admin > Account.\n`);
 });
 if (!await get("SELECT 1 FROM settings WHERE key = 'demo_details'")) await batch(demoDetails());
+if (!await get("SELECT 1 FROM settings WHERE key = 'demo_info'")) await batch(demoInfo());
 await loadSettings();

@@ -22,8 +22,17 @@
         <button class="btn">Add to cart</button>
       </form><% } %>
       <p><a href="<%= waLink(s.whatsapp, `Hello, please send me the rate for ${p.name}${p.pack ? ` (${p.pack})` : ''}.`) %>">Ask about this on WhatsApp</a></p>
-      <div class="prose"><%- rich(p.description) %></div>
+      <% if (lines(p.features).length) { %><h2 class="info-h">Features</h2>
+      <ul class="feats"><% for (const l of lines(p.features)) { %><li><%= l %></li><% } %></ul><% } %>
     </div>
+  </div>
+  <% const specs = [['Brand', p.brand], ['Category', p.category], ['Pack size', p.pack]].filter(r => r[1]).concat(specList(p.specs)); %>
+  <div class="info">
+    <div>
+      <% if (p.description.trim()) { %><section><h2 class="info-h">Description</h2><div class="prose"><%- rich(p.description) %></div></section><% } %>
+      <% if (lines(p.how_to).length) { %><section><h2 class="info-h">How to use</h2><ol class="steps"><% for (const l of lines(p.how_to)) { %><li><%= l %></li><% } %></ol></section><% } %>
+    </div>
+    <% if (specs.length) { %><section><h2 class="info-h">Specifications</h2><dl class="facts specs"><% for (const [k, v] of specs) { %><div><dt><%= k %></dt><dd><%= v %></dd></div><% } %></dl></section><% } %>
   </div>
   <% if (related.length) { %><section class="band"><div class="band-head"><h2>Similar products</h2></div><ul class="grid"><% for (const r of related) { %><%- include('partials/card', { p: r }) %><% } %></ul></section><% } %>
 </div>

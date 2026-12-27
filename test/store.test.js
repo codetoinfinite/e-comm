@@ -75,19 +75,20 @@ test('starter products have a photo and a price', async () => {
   for (const p of list) {
     assert.ok(p.price > 0, p.slug);
     assert.equal((await web(p.file)).status, 200, p.file);
-    assert.match((await web(`/product/${p.slug}`)).text, /class="zoom"/);
+    const page = (await web(`/product/${p.slug}`)).text;
+    for (const t of ['class="zoom"', 'Features</h2>', 'Specifications</h2>', 'How to use</h2>', 'Description</h2>', '<dt>Maker</dt>']) assert.ok(page.includes(t), `${p.slug}: ${t}`);
   }
 });
 test('product: photos, prices, copy, delete', async () => {
   const png = await sharp({ create: { width: 40, height: 40, channels: 3, background: '#f00' } }).png().toBuffer();
-  const f = fd({ name: 'Soap <b>', category_id: 2, brand_id: 2, price: '1,200.50', mrp: '1500', stock: 20, min_qty: 5, active: 1 });
+  const f = fd({ name: 'Soap <b>', category_id: 2, brand_id: 2, price: '1,200.50', mrp: '1500', stock: 20, min_qty: 5, active: 1, features: 'Mild\n<i>x</i>', specs: 'Ratio: 1:2', how_to: 'Rub' });
   f.append('photos', new Blob([png]), 'a.png'); f.append('photos', new Blob([png]), 'b.png');
   assert.match((await adm('/admin/products', f)).to, /added/);
   const p = await get('SELECT * FROM products ORDER BY id DESC');
   assert.deepEqual([p.price, p.stock, p.min_qty, p.slug], [120050, 20, 5, 'soap-b']);
   const ph = await all('SELECT * FROM product_images WHERE product_id = ?', p.id);
   assert.equal((await web(`/uploads/${ph[0].file}`)).type, 'image/webp');
-  assert.match((await web('/product/soap-b')).text, /Soap &lt;b&gt;/);
+  assert.match((await web('/product/soap-b')).text, /Soap &lt;b&gt;[\s\S]*<li>Mild<\/li><li>&lt;i&gt;x[\s\S]*<dt>Ratio<\/dt><dd>1:2</);
   await adm(`/admin/products/${p.id}`, fd({ name: 'Soap', price: 1200, stock: 20, min_qty: 5, active: 1, photo_main: ph[1].id, photo_remove: ph[0].id }));
   assert.deepEqual((await all('SELECT file FROM product_images WHERE product_id = ?', p.id)).map(x => x.file), [ph[1].file]);
   assert.match((await adm(`/admin/products/${p.id}/copy`, { x: 1 })).to, /copied/);

@@ -65,6 +65,10 @@ export function rich(text) {
   return out.join('\n');
 }
 
+export const lines = s => String(s ?? '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+/** "Fragrance: Rose" on each line becomes [['Fragrance', 'Rose']]. A line without a colon has no name. */
+export const specList = s => lines(s).map(l => { const i = l.indexOf(':'); return i < 0 ? ['', l] : [l.slice(0, i).trim(), l.slice(i + 1).trim()]; });
+
 export const STATUSES = ['new', 'confirmed', 'dispatched', 'delivered', 'cancelled'];
 export function totals(items, delivery) {
   const subtotal = items.reduce((n, i) => n + (i.price ?? 0) * i.qty, 0);
