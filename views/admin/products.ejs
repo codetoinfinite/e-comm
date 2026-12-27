@@ -5,12 +5,12 @@
 <% if (!rows.length) { %><p class="empty">No products here.</p><% } else { %>
 <p class="muted"><%= count %> <%= count === 1 ? 'product' : 'products' %>. Change prices and stock right in this list, then save.</p>
 <form id="bulk" action="/admin/products/bulk" method="post"></form>
-<div class="scroll"><table class="products"><thead><tr><th>Product</th><th>Price ₹</th><th>MRP ₹</th><th>Stock</th><th>On website</th><th><span class="sr">Actions</span></th></tr></thead><tbody>
+<div class="scroll"><table class="products cards"><thead><tr><th>Product</th><th>Price ₹</th><th>MRP ₹</th><th>Stock</th><th>On website</th><th><span class="sr">Actions</span></th></tr></thead><tbody>
 <% for (const p of rows) { %><tr>
-<td><input form="bulk" type="hidden" name="ids" value="<%= p.id %>"><a class="prod" href="/admin/products/<%= p.id %>"><img src="<%= img(p.image) %>" alt="" width="44" height="44"><span><%= p.name %><small class="muted"><%= [p.pack, p.category, p.brand].filter(Boolean).join(', ') %></small></span></a></td>
-<td><input form="bulk" class="small" name="price_<%= p.id %>" value="<%= rupees(p.price) %>" inputmode="decimal" aria-label="Price of <%= p.name %>"></td>
-<td><input form="bulk" class="small" name="mrp_<%= p.id %>" value="<%= rupees(p.mrp) %>" inputmode="decimal" aria-label="MRP of <%= p.name %>"></td>
-<td><input form="bulk" type="hidden" name="was_<%= p.id %>" value="<%= p.stock ?? '' %>"><input form="bulk" class="small" name="stock_<%= p.id %>" value="<%= p.stock ?? '' %>" inputmode="numeric" aria-label="Stock of <%= p.name %>"></td>
+<td class="wide"><input form="bulk" type="hidden" name="ids" value="<%= p.id %>"><a class="prod" href="/admin/products/<%= p.id %>"><img src="<%= img(p.image) %>" alt="" width="44" height="44"><span><%= p.name %><small class="muted"><%= [p.pack, p.category, p.brand].filter(Boolean).join(', ') %></small></span></a></td>
+<td data-l="Price ₹"><input form="bulk" class="small" name="price_<%= p.id %>" value="<%= rupees(p.price) %>" inputmode="decimal" aria-label="Price of <%= p.name %>"></td>
+<td data-l="MRP ₹"><input form="bulk" class="small" name="mrp_<%= p.id %>" value="<%= rupees(p.mrp) %>" inputmode="decimal" aria-label="MRP of <%= p.name %>"></td>
+<td data-l="Stock"><input form="bulk" type="hidden" name="was_<%= p.id %>" value="<%= p.stock ?? '' %>"><input form="bulk" class="small" name="stock_<%= p.id %>" value="<%= p.stock ?? '' %>" inputmode="numeric" aria-label="Stock of <%= p.name %>"></td>
 <td><form action="/admin/products/<%= p.id %>/toggle" method="post"><button class="link" aria-label="<%= p.active ? 'Hide' : 'Show' %> <%= p.name %>"><%= p.active ? 'Shown' : 'Hidden' %></button></form></td>
 <td class="acts"><a href="/admin/products/<%= p.id %>">Edit</a><form action="/admin/products/<%= p.id %>/copy" method="post"><button class="link">Copy</button></form>
 <form action="/admin/products/<%= p.id %>/delete" method="post" data-confirm="Delete <%= p.name %>? Past orders keep it."><button class="link danger">Delete</button></form></td></tr><% } %>

@@ -5,13 +5,15 @@ import { createHash, randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { hashPassword } from './lib.js';
 
-/* A Turso database when TURSO_DATABASE_URL is set (needed on Vercel), otherwise a file in DATA_DIR. */
-const remote = process.env.TURSO_DATABASE_URL;
+/* A Turso database when TURSO_DATABASE_URL is set (needed on Vercel), otherwise a file in DATA_DIR.
+   Vercel may put its connection name, STORAGE, in front of both variables. */
+const env = k => process.env[k] || process.env[`STORAGE_${k}`];
+const remote = env('TURSO_DATABASE_URL');
 if (!remote && process.env.VERCEL) throw new Error('No database. Connect a Turso database to this Vercel project so TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are set, then redeploy.');
 export let client;
 if (remote) {
   const { createClient } = await import('@libsql/client/http');
-  client = createClient({ url: remote, authToken: process.env.TURSO_AUTH_TOKEN });
+  client = createClient({ url: remote, authToken: env('TURSO_AUTH_TOKEN') });
 } else {
   const dir = path.resolve(process.env.DATA_DIR || path.join(import.meta.dirname, 'data'));
   fs.mkdirSync(dir, { recursive: true });
@@ -178,6 +180,22 @@ function seed() {
   return s;
 }
 
+/** Photos and retail prices (in paise) for the starter products. Runs once, and skips any product the owner has already changed. */
+function demoDetails() {
+  const untouched = "slug = ? AND lower(replace(name, ' ', '-')) = slug AND description LIKE '%Contact us for available pack sizes%' AND price IS NULL AND mrp IS NULL AND pack = '' AND NOT EXISTS (SELECT 1 FROM product_images i WHERE i.product_id = products.id)";
+  return [
+    ['colgate-toothpaste', 'Colgate Active Salt Toothpaste', '200 g', 13500, 14200, 'colgate-active-salt', 'Anticavity toothpaste with salt, for healthy teeth and gums.'],
+    ['lux-bath-soap', 'Lux Even-Toned Glow Rose Soap', '100 g', 3600, null, 'lux-rose', 'Rose bath soap with vitamin C and E.'],
+    ['wheel-detergent-soap', 'Active Wheel 2 in 1 Detergent Bar', '190 g', 1000, null, 'wheel-bar', 'Detergent bar for washing clothes by hand.'],
+    ['ariel-detergent-powder', 'Ariel Complete Detergent Powder', '1 kg + 500 g free', 33000, 34200, 'ariel-complete', 'Detergent powder for semi-automatic machines and hand wash.'],
+    ['garnier-hair-dye', 'Garnier Color Naturals, 1 Natural Black', '70 ml + 60 g', 22900, null, 'garnier-natural-black', 'Permanent hair colour cream with no ammonia. Do an allergy test before use, as the pack says, and follow the leaflet in the pack.'],
+    ['ponds-face-wash', "Pond's Bright Beauty Face Wash", '100 g', 15050, 17500, 'ponds-bright-beauty', 'Anti-dullness face wash with niacinamide (vitamin B3).'],
+  ].flatMap(([slug, name, pack, price, mrp, photo, text]) => [
+    [`UPDATE products SET name = ?, pack = ?, price = ?, mrp = ?, description = ? WHERE ${untouched}`, [name, pack, price, mrp, text, slug]],
+    ['INSERT INTO product_images (product_id, file, sort) SELECT id, ?, 1 FROM products p WHERE slug = ? AND name = ? AND price = ? AND NOT EXISTS (SELECT 1 FROM product_images i WHERE i.product_id = p.id)', [`/img/products/${photo}.webp`, slug, name, price]],
+  ]).concat([["INSERT OR IGNORE INTO settings VALUES ('demo_details', '1')", []]]);
+}
+
 await client.batch(SCHEMA.split(';\n').map(x => x.trim()).filter(Boolean), 'write');
 const ready = () => get("SELECT (SELECT count(*) FROM settings WHERE key = 'seeded') seeded, (SELECT count(*) FROM users) users");
 const first = await ready();
@@ -189,4 +207,5 @@ if (!first.seeded || !first.users) await tx(async () => {
   await insert('users', { username: 'admin', pass: hashPassword(pass) });
   if (!process.env.ADMIN_PASSWORD) console.log(`\n  Admin login created: admin / ${pass}\n  Change it in Admin > Account.\n`);
 });
+if (!await get("SELECT 1 FROM settings WHERE key = 'demo_details'")) await batch(demoDetails());
 await loadSettings();

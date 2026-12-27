@@ -14,7 +14,8 @@ Lost it? Run `npm run reset-password`.
 ## Put it on Vercel
 
 1. In the Vercel project, open Storage and add **Turso Cloud**. Pick the region nearest your customers and connect it
-   to this project for Production. That sets `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
+   to this project for Production. That sets `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`;
+   the same names starting with `STORAGE_` work too.
 2. In Settings > Environment Variables, add `ADMIN_PASSWORD` with a strong password. It is used once, to create the
    login `admin`. Without it, a random password is printed in the first request's log.
 3. Redeploy. The tables and starting content are created on the first request.
@@ -46,3 +47,12 @@ Admin > Account and backup downloads everything as `store-backup-DATE.sql.gz`. T
 ## Tests
 
     npm test
+
+## Starter product photos and prices
+
+The six starter products show retail prices found online in December 2026. Replace them with your own rates in Admin > Products.
+
+Photos in `public/img/products/`:
+
+- Colgate, Lux and Garnier: Open Beauty Facts contributors, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), cropped and backgrounds removed.
+- Ariel (ariel.in), Wheel and Pond's (IndiaMART listings): not openly licensed. Replace them with your own photos before using the site for real business.

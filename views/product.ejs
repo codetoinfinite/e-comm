@@ -3,7 +3,7 @@
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/shop">Products</a><% if (p.category) { %> / <a href="/shop?category=<%= p.category_slug %>"><%= p.category %></a><% } %></nav>
   <div class="product">
     <div class="gallery">
-      <img class="gallery-main" src="<%= img(images[0]) %>" alt="<%= p.name %>" width="560" height="560">
+      <div class="zoom"><img class="gallery-main" src="<%= img(images[0]) %>" alt="<%= p.name %>" width="560" height="560"></div>
       <% if (images.length > 1) { %><div class="thumbs"><% images.forEach((f, i) => { %><a href="<%= img(f) %>" data-thumb aria-label="Photo <%= i + 1 %>"><img src="<%= img(f) %>" alt="" width="72" height="72"></a><% }) %></div><% } %>
     </div>
     <div>

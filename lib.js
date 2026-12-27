@@ -14,7 +14,7 @@ export function checkPassword(pw, stored) {
 
 export class Invalid extends Error {}
 
-const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', trailingZeroDisplay: 'stripIfInteger' });
 export const money = p => (p == null ? 'Price on request' : inr.format(p / 100));
 export const rupees = p => (p == null ? '' : (p % 100 ? (p / 100).toFixed(2) : String(p / 100)));
 export function parseMoney(v, label = 'Price') {

@@ -29,6 +29,26 @@ for (const s of $$('[data-submit]')) s.addEventListener('change', () => s.form.s
 for (const f of $$('[data-once]')) f.addEventListener('submit', () => { for (const b of $$('button', f)) b.disabled = true; });
 addEventListener('pageshow', e => { if (e.persisted) for (const b of $$('[data-once] button')) b.disabled = false; });
 for (const a of $$('[data-thumb]')) a.addEventListener('click', e => { e.preventDefault(); document.querySelector('.gallery-main').src = a.href; });
+/* Product page: a mouse over the photo shows that part enlarged beside it. Touch screens keep pinch zoom. */
+for (const box of $$('.zoom')) {
+  const K = 2.5, main = box.querySelector('.gallery-main'), product = box.closest('.product');
+  const usable = matchMedia('(hover: hover) and (pointer: fine) and (min-width: 761px)');
+  const lens = document.createElement('div'), pane = document.createElement('div'), big = new Image();
+  lens.className = 'zoom-lens'; pane.className = 'zoom-pane'; pane.setAttribute('aria-hidden', 'true'); big.alt = '';
+  lens.style.width = lens.style.height = `${100 / K}%`;
+  big.style.width = big.style.height = `${K * 100}%`;
+  pane.append(big); box.append(lens); product.append(pane);
+  box.addEventListener('mousemove', e => {
+    if (!usable.matches || main.src.endsWith('.svg')) return;
+    if (big.src !== main.src) big.src = main.src;
+    const r = main.getBoundingClientRect(), at = (p, size) => Math.min(K - 1, Math.max(0, p / size * K - .5));
+    const x = at(e.clientX - r.left, r.width), y = at(e.clientY - r.top, r.height);
+    lens.style.transform = `translate(${x * 100}%, ${y * 100}%)`;
+    big.style.transform = `translate(${-x / K * 100}%, ${-y / K * 100}%)`;
+    product.classList.add('zoom-on');
+  });
+  box.addEventListener('mouseleave', () => product.classList.remove('zoom-on'));
+}
 for (const b of $$('[data-print]')) b.addEventListener('click', () => print());
 for (const a of $$('[data-back]')) a.addEventListener('click', e => { e.preventDefault(); history.back(); });
 for (const [s, w] of [['.filters', 760], ['.side-menu', 860]]) for (const d of $$(s)) {

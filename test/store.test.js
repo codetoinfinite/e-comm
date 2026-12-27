@@ -10,7 +10,7 @@ import sharp from 'sharp';
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'store-test-'));
 process.env.ADMIN_PASSWORD = 'test-password-1';
 const { app } = await import('../server.js');
-const { all, client: conn, get, saveSettings } = await import('../db.js');
+const { all, client: conn, get, run, saveSettings } = await import('../db.js');
 const { rich, safeUrl } = await import('../lib.js');
 const server = app.listen(0);
 await new Promise(r => server.once('listening', r));
@@ -69,6 +69,15 @@ test('create, edit, hide, reorder and delete works for each content type', async
   }
   assert.equal((await adm('/admin/menu', fd({ label: 'x', url: 'javascript:alert(1)', place: 'header' }))).status, 400);
 });
+test('starter products have a photo and a price', async () => {
+  const list = await all('SELECT p.slug, p.price, i.file FROM products p LEFT JOIN product_images i ON i.product_id = p.id');
+  assert.equal(list.length, 6);
+  for (const p of list) {
+    assert.ok(p.price > 0, p.slug);
+    assert.equal((await web(p.file)).status, 200, p.file);
+    assert.match((await web(`/product/${p.slug}`)).text, /class="zoom"/);
+  }
+});
 test('product: photos, prices, copy, delete', async () => {
   const png = await sharp({ create: { width: 40, height: 40, channels: 3, background: '#f00' } }).png().toBuffer();
   const f = fd({ name: 'Soap <b>', category_id: 2, brand_id: 2, price: '1,200.50', mrp: '1500', stock: 20, min_qty: 5, active: 1 });
@@ -94,6 +103,7 @@ test('product: photos, prices, copy, delete', async () => {
 });
 let order;
 test('checkout: server prices, minimums and stock', async () => {
+  await run('UPDATE products SET price = NULL, mrp = NULL WHERE id = 2'); // a product with its price on request
   await adm('/admin/settings/selling', fd({ accept_orders: 1, show_prices: 1, delivery_charge: 50, free_above: 1000, payments: 'Cash on delivery', low_stock: 10 }));
   await web('/cart/add', { id: 1, qty: 4, price: 1 });
   await web('/cart/add', { id: 2, qty: 3 });
