@@ -1,15 +1,16 @@
 import express from 'express';
 import helmet from 'helmet';
 import path from 'node:path';
-import { db, settings, UPLOADS } from './db.js';
+import { client, get, loadSettings, settings } from './db.js';
 import * as lib from './lib.js';
 import { shop } from './shop.js';
 import { admin } from './admin.js';
 
 export const app = express();
 const here = import.meta.dirname;
-const prod = process.env.NODE_ENV === 'production';
-if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY));
+const prod = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+const proxies = Number(process.env.TRUST_PROXY || (process.env.VERCEL ? 1 : 0));
+if (proxies) app.set('trust proxy', proxies);
 app.set('view engine', 'ejs');
 app.set('views', path.join(here, 'views'));
 if (prod) app.enable('view cache');
@@ -27,9 +28,14 @@ app.use(helmet({
   strictTransportSecurity: prod,
 }));
 
-app.use('/fonts', express.static(path.join(here, 'node_modules/@fontsource/alegreya-sans/files'), { maxAge: '365d', immutable: true }));
-app.use('/uploads', express.static(UPLOADS, { maxAge: '30d' }));
 app.use(express.static(path.join(here, 'public'), { maxAge: prod ? '1h' : 0 }));
+
+// Photo names are random and never reused, so browsers and the CDN may keep them.
+app.get('/uploads/:file', async (req, res, next) => {
+  const p = await get('SELECT data FROM photos WHERE file = ?', req.params.file);
+  if (!p) return next();
+  res.type('webp').set('Cache-Control', 'public, max-age=2592000, s-maxage=2592000').send(Buffer.from(p.data));
+});
 
 // CSRF: every state-changing request must come from a page on this same site.
 app.use((req, res, next) => {
@@ -42,7 +48,8 @@ app.use((req, res, next) => {
 
 app.use(express.urlencoded({ extended: false, limit: '1mb', parameterLimit: 5000 }));
 
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
+  await loadSettings();
   req.cookies = Object.fromEntries((req.get('cookie') || '').split(';').map(c => {
     const i = c.indexOf('=');
     return [c.slice(0, i).trim(), c.slice(i + 1).trim()];
@@ -75,11 +82,13 @@ app.use((err, req, res, next) => {
   res.status(known ? 400 : 500).render('message', { title: known ? 'Please check this' : 'Something went wrong', text, link: 'back', label: 'Go back' });
 });
 
+export default app; // Vercel runs this
+
 if (process.argv[1] === import.meta.filename) {
   const port = process.env.PORT || 3000;
   const server = app.listen(port, err => {
     if (err) throw err;
     console.log(`Store:  http://localhost:${port}\nAdmin:  http://localhost:${port}/admin`);
   });
-  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => server.close(() => { db.close(); process.exit(0); }));
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => server.close(() => { client.close(); process.exit(0); }));
 }

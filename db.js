@@ -1,19 +1,54 @@
-import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash, randomBytes } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { hashPassword } from './lib.js';
 
-export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(import.meta.dirname, 'data'));
-export const UPLOADS = path.join(DATA_DIR, 'uploads');
-fs.mkdirSync(UPLOADS, { recursive: true });
+/* A Turso database when TURSO_DATABASE_URL is set (needed on Vercel), otherwise a file in DATA_DIR. */
+const remote = process.env.TURSO_DATABASE_URL;
+if (!remote && process.env.VERCEL) throw new Error('No database. Connect a Turso database to this Vercel project so TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are set, then redeploy.');
+export let client;
+if (remote) {
+  const { createClient } = await import('@libsql/client/http');
+  client = createClient({ url: remote, authToken: process.env.TURSO_AUTH_TOKEN });
+} else {
+  const dir = path.resolve(process.env.DATA_DIR || path.join(import.meta.dirname, 'data'));
+  fs.mkdirSync(dir, { recursive: true });
+  const { createClient } = await import('@libsql/client');
+  client = createClient({ url: pathToFileURL(path.join(dir, 'store.db')).href });
+  await client.execute('PRAGMA journal_mode = WAL');
+}
 
-export const db = new Database(path.join(DATA_DIR, 'store.db'));
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+/* Queries inside tx() join its transaction. Writes from this process wait their turn, so they never block each other. */
+const current = new AsyncLocalStorage();
+let queue = Promise.resolve();
+const exclusive = fn => (current.getStore() ? fn() : (queue = queue.then(fn, fn)));
+const on = () => current.getStore() ?? client;
+
+export const all = async (sql, ...args) => (await on().execute({ sql, args })).rows;
+export const get = async (sql, ...args) => (await all(sql, ...args))[0];
+/** Run one write. Gives { rows, rowsAffected, lastInsertRowid }. */
+export const run = (sql, ...args) => exclusive(() => on().execute({ sql, args }));
+/** Run several writes, each [sql, args], in one trip: all or nothing. */
+export const batch = stmts => exclusive(async () => (stmts.length ? on().batch(stmts.map(([sql, args = []]) => ({ sql, args })), 'write') : []));
+export const tx = fn => exclusive(async () => {
+  if (current.getStore()) return fn();
+  const t = await client.transaction('write');
+  try {
+    const r = await current.run(t, fn);
+    await t.commit();
+    return r;
+  } finally { t.close(); }
+});
+export async function insert(table, row) {
+  const k = Object.keys(row);
+  return Number((await run(`INSERT INTO ${table} (${k.join()}) VALUES (${k.map(() => '?').join()})`, ...Object.values(row))).lastInsertRowid);
+}
+export const update = (table, id, row) => run(`UPDATE ${table} SET ${Object.keys(row).map(k => `${k} = ?`).join()} WHERE id = ?`, ...Object.values(row), id);
 
 // Money is stored in paise. price NULL = "price on request"; stock NULL = not tracked.
-db.exec(`
+const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS categories (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '',
@@ -62,7 +97,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS product_images_p ON product_images(product_id);
 CREATE INDEX IF NOT EXISTS order_items_o ON order_items(order_id);
-`);
+CREATE TABLE IF NOT EXISTS photos (file TEXT PRIMARY KEY, data BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS hits (key TEXT PRIMARY KEY, n INTEGER NOT NULL, expires INTEGER NOT NULL);
+`;
 
 export const DEFAULTS = {
   name: 'Murlidhar Assumal', tagline: 'Wholesale Trader in FMCG', logo: '/img/logo.png',
@@ -80,52 +117,76 @@ export const DEFAULTS = {
   custom_css: '',
 };
 
-let cache;
-export function settings() {
-  return (cache ??= { ...DEFAULTS, ...Object.fromEntries(db.prepare('SELECT key, value FROM settings').all().map(r => [r.key, r.value])) });
+/* Every request reloads the settings, because another server instance may have changed them. */
+let cache = DEFAULTS;
+export const settings = () => cache;
+export async function loadSettings() {
+  cache = { ...DEFAULTS, ...Object.fromEntries((await all('SELECT key, value FROM settings')).map(r => [r.key, r.value])) };
 }
-const putSetting = db.prepare('INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
-export const saveSettings = db.transaction(obj => {
-  for (const [k, v] of Object.entries(obj)) putSetting.run(k, v);
-  cache = undefined;
-});
+const PUT = 'INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value';
+export async function saveSettings(obj) {
+  await batch(Object.entries(obj).map(e => [PUT, e]));
+  await loadSettings();
+}
 
-db.transaction(() => {
-  if (db.prepare("SELECT 1 FROM settings WHERE key = 'seeded'").get()) return;
-  const cat = db.prepare('INSERT INTO categories (name, slug, image, sort) VALUES (?, ?, ?, ?)');
-  const brand = db.prepare('INSERT INTO brands (name, slug, sort) VALUES (?, ?, ?)');
-  const prod = db.prepare('INSERT INTO products (name, slug, category_id, brand_id, description, featured) VALUES (?, ?, ?, ?, ?, 1)');
+/** Counts attempts for express-rate-limit in the database, so all server instances share one count. */
+export class HitStore {
+  localKeys = false;
+  constructor(name) { this.prefix = `${name}:`; }
+  init({ windowMs }) { this.windowMs = windowMs; }
+  key(k) { return this.prefix + createHash('sha256').update(k).digest('hex'); }
+  async increment(k) {
+    const now = Date.now();
+    const [, r] = await batch([['DELETE FROM hits WHERE expires < ?', [now]],
+      ['INSERT INTO hits VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET n = n + 1 RETURNING n, expires', [this.key(k), now + this.windowMs]]]);
+    return { totalHits: r.rows[0].n, resetTime: new Date(r.rows[0].expires) };
+  }
+  async decrement(k) { await run('UPDATE hits SET n = n - 1 WHERE key = ? AND n > 0', this.key(k)); }
+  async resetKey(k) { await run('DELETE FROM hits WHERE key = ?', this.key(k)); }
+}
+
+function seed() {
+  const s = [], add = (table, cols, ...rows) => rows.forEach(r => s.push([`INSERT INTO ${table} (${cols}) VALUES (${r.map(() => '?').join()})`, r]));
   [['Toothpaste', 'Colgate'], ['Bath Soap', 'Lux'], ['Detergent Soap', 'Wheel'],
     ['Detergent Powder', 'Ariel'], ['Hair Dye', 'Garnier'], ['Face Wash', 'Ponds']].forEach(([c, b], i) => {
-    const slug = c.toLowerCase().replace(' ', '-');
-    const cid = cat.run(c, slug, `/img/${slug}.svg`, i + 1).lastInsertRowid;
-    const bid = brand.run(b, b.toLowerCase(), i + 1).lastInsertRowid;
-    prod.run(`${b} ${c}`, `${b.toLowerCase()}-${slug}`, cid, bid, `${b} ${c.toLowerCase()} at wholesale. Contact us for available pack sizes and today's rate.`);
+    const slug = c.toLowerCase().replace(' ', '-'), id = i + 1;
+    add('categories', 'id, name, slug, image, sort', [id, c, slug, `/img/${slug}.svg`, id]);
+    add('brands', 'id, name, slug, sort', [id, b, b.toLowerCase(), id]);
+    add('products', 'name, slug, category_id, brand_id, description, featured',
+      [`${b} ${c}`, `${b.toLowerCase()}-${slug}`, id, id, `${b} ${c.toLowerCase()} at wholesale. Contact us for available pack sizes and today's rate.`, 1]);
   });
-  db.prepare('INSERT INTO banners (title, body, image, btn_label, btn_link, sort) VALUES (?, ?, ?, ?, ?, 1)').run(
+  add('banners', 'title, body, image, btn_label, btn_link, sort', [
     'Everyday brands at wholesale, since 1980',
     'Toothpaste, soap, detergent, hair dye and face wash for shops and bulk buyers. Build your order here, then send it to us on WhatsApp.',
-    '/img/shelf.svg', 'See all products', '/shop');
-  const sec = db.prepare('INSERT INTO sections (type, title, body, btn_label, btn_link, sort) VALUES (?, ?, ?, ?, ?, ?)');
-  sec.run('banners', 'Banners', '', '', '', 1);
-  sec.run('categories', 'Shop by category', '', '', '', 2);
-  sec.run('featured', 'Featured products', '', 'All products', '/shop', 3);
-  sec.run('brands', 'Brands we stock', '', '', '', 4);
-  sec.run('text', 'In Chokha Bazar since 1980', 'Murlidhar Assumal Delhiwala is a wholesale FMCG trader in Sindhi Commercial Market, Kalupur. Shopkeepers and bulk buyers can order here, on WhatsApp, or at the shop.', 'About us', '/p/about', 5);
-  sec.run('contact', 'Visit or call us', '', '', '', 6);
-  const page = db.prepare('INSERT INTO pages (title, slug, body, active, sort) VALUES (?, ?, ?, ?, ?)');
-  page.run('About us', 'about', 'Murlidhar Assumal Delhiwala is a wholesale trader in FMCG, in business since 1980.\n\nOur shop is at 78-79, Sindhi Commercial Market, Chokha Bazar, Kalupur, Ahmedabad.\n\n## What we stock\n\n- Toothpaste\n- Bath soap\n- Detergent soap and powder\n- Hair dye\n- Face wash\n\nLooking for something you cannot see here? [Contact us](/contact) and ask.', 1, 1);
-  page.run('How ordering works', 'ordering', '## Placing an order\n\n1. Add products to your cart. Some products have a minimum quantity.\n2. Enter your name, phone number and delivery address.\n3. Send the order to us on WhatsApp from the confirmation page.\n\n## Prices\n\nWhere a product says "Price on request", we confirm the rate with you before the order goes ahead.\n\n## Delivery and payment\n\nWe confirm delivery and payment with you after you place the order.', 1, 2);
-  page.run('Privacy', 'privacy', 'When you place an order we store your name, phone number, address, GSTIN (if you give one) and the products you ordered. We use this to handle your order.\n\nThe website uses one cookie to remember your cart.\n\nTo ask what we hold about you, or to have it removed, [contact us](/contact).', 1, 3);
-  page.run('Returns', 'returns', 'Write your returns policy here, then switch this page on and add it to the footer menu.', 0, 4);
-  const menu = db.prepare('INSERT INTO menu (label, url, place, sort) VALUES (?, ?, ?, ?)');
-  [['Home', '/'], ['Products', '/shop'], ['About', '/p/about'], ['Contact', '/contact']].forEach(([l, u], i) => menu.run(l, u, 'header', i + 1));
-  [['How ordering works', '/p/ordering'], ['Privacy', '/p/privacy'], ['Contact', '/contact']].forEach(([l, u], i) => menu.run(l, u, 'footer', i + 5));
-  putSetting.run('seeded', '1');
-})();
-
-if (!db.prepare('SELECT 1 FROM users').get()) {
-  const pass = process.env.ADMIN_PASSWORD || randomBytes(9).toString('base64url');
-  db.prepare('INSERT INTO users (username, pass) VALUES (?, ?)').run('admin', hashPassword(pass));
-  if (!process.env.ADMIN_PASSWORD) console.log(`\n  Admin login created: admin / ${pass}\n  Change it in Admin > Account.\n`);
+    '/img/shelf.svg', 'See all products', '/shop', 1]);
+  const sec = (...r) => add('sections', 'type, title, body, btn_label, btn_link, sort', r);
+  sec('banners', 'Banners', '', '', '', 1);
+  sec('categories', 'Shop by category', '', '', '', 2);
+  sec('featured', 'Featured products', '', 'All products', '/shop', 3);
+  sec('brands', 'Brands we stock', '', '', '', 4);
+  sec('text', 'In Chokha Bazar since 1980', 'Murlidhar Assumal Delhiwala is a wholesale FMCG trader in Sindhi Commercial Market, Kalupur. Shopkeepers and bulk buyers can order here, on WhatsApp, or at the shop.', 'About us', '/p/about', 5);
+  sec('contact', 'Visit or call us', '', '', '', 6);
+  const page = (...r) => add('pages', 'title, slug, body, active, sort', r);
+  page('About us', 'about', 'Murlidhar Assumal Delhiwala is a wholesale trader in FMCG, in business since 1980.\n\nOur shop is at 78-79, Sindhi Commercial Market, Chokha Bazar, Kalupur, Ahmedabad.\n\n## What we stock\n\n- Toothpaste\n- Bath soap\n- Detergent soap and powder\n- Hair dye\n- Face wash\n\nLooking for something you cannot see here? [Contact us](/contact) and ask.', 1, 1);
+  page('How ordering works', 'ordering', '## Placing an order\n\n1. Add products to your cart. Some products have a minimum quantity.\n2. Enter your name, phone number and delivery address.\n3. Send the order to us on WhatsApp from the confirmation page.\n\n## Prices\n\nWhere a product says "Price on request", we confirm the rate with you before the order goes ahead.\n\n## Delivery and payment\n\nWe confirm delivery and payment with you after you place the order.', 1, 2);
+  page('Privacy', 'privacy', 'When you place an order we store your name, phone number, address, GSTIN (if you give one) and the products you ordered. We use this to handle your order.\n\nThe website uses one cookie to remember your cart.\n\nTo ask what we hold about you, or to have it removed, [contact us](/contact).', 1, 3);
+  page('Returns', 'returns', 'Write your returns policy here, then switch this page on and add it to the footer menu.', 0, 4);
+  const menu = (...r) => add('menu', 'label, url, place, sort', r);
+  [['Home', '/'], ['Products', '/shop'], ['About', '/p/about'], ['Contact', '/contact']].forEach(([l, u], i) => menu(l, u, 'header', i + 1));
+  [['How ordering works', '/p/ordering'], ['Privacy', '/p/privacy'], ['Contact', '/contact']].forEach(([l, u], i) => menu(l, u, 'footer', i + 5));
+  add('settings', 'key, value', ['seeded', '1']);
+  return s;
 }
+
+await client.batch(SCHEMA.split(';\n').map(x => x.trim()).filter(Boolean), 'write');
+const ready = () => get("SELECT (SELECT count(*) FROM settings WHERE key = 'seeded') seeded, (SELECT count(*) FROM users) users");
+const first = await ready();
+if (!first.seeded || !first.users) await tx(async () => {
+  const now = await ready(); // another instance may have just done this
+  if (!now.seeded) await batch(seed());
+  if (now.users) return;
+  const pass = process.env.ADMIN_PASSWORD || randomBytes(9).toString('base64url');
+  await insert('users', { username: 'admin', pass: hashPassword(pass) });
+  if (!process.env.ADMIN_PASSWORD) console.log(`\n  Admin login created: admin / ${pass}\n  Change it in Admin > Account.\n`);
+});
+await loadSettings();

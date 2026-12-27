@@ -2,84 +2,85 @@ import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import sharp from 'sharp';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { createGzip } from 'node:zlib';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
-import { db, DATA_DIR, UPLOADS, settings, saveSettings, DEFAULTS } from './db.js';
+import { DEFAULTS, HitStore, all, batch, client, get, insert, run, saveSettings, settings, tx, update } from './db.js';
 import { Invalid, STATUSES, checkPassword, hashPassword, parseCount, parseMoney, rupees, safeUrl, sha, slugify, token, totals, waLink } from './lib.js';
 
 export const admin = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 8, fields: 200 } });
 
 /* ---------- photos: always decoded and re-encoded, never stored as sent ---------- */
+const photoName = () => `${randomBytes(12).toString('hex')}.webp`;
 async function savePhoto(file) {
+  let data;
   try {
     const input = sharp(file.buffer, { limitInputPixels: 60e6 });
     const { format } = await input.metadata();
     if (!['jpeg', 'png', 'webp', 'gif', 'heif'].includes(format)) throw new Error('format');
-    const name = `${randomBytes(12).toString('hex')}.webp`;
-    await input.rotate().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toFile(path.join(UPLOADS, name));
-    return name;
+    data = await input.rotate().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
   } catch {
     throw new Invalid('That photo could not be read. Please use a JPG, PNG or WebP file.');
   }
+  const name = photoName();
+  await run('INSERT INTO photos VALUES (?, ?)', name, data);
+  return name;
 }
-const dropPhoto = f => { if (f && !f.startsWith('/')) fs.rmSync(path.join(UPLOADS, path.basename(f)), { force: true }); };
+const dropPhotos = files => batch(files.filter(Boolean).map(f => ['DELETE FROM photos WHERE file = ?', [f]]));
 
 /* ---------- login ---------- */
 const cookieOpts = req => ({ httpOnly: true, sameSite: 'lax', secure: req.secure, path: '/admin' });
 const WEEK = 7 * 864e5;
 const DUMMY = hashPassword('x');
-admin.use((req, res, next) => {
+admin.use(async (req, res, next) => {
   res.set('Cache-Control', 'no-store').set('X-Robots-Tag', 'noindex');
   const t = req.cookies.sid;
-  req.user = t && db.prepare('SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires > ?').get(sha(t), Date.now());
+  req.user = t && await get('SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires > ?', sha(t), Date.now());
   res.locals.user = req.user;
   next();
 });
 admin.get('/login', (req, res) => (req.user ? res.redirect('/admin') : res.render('admin/login', { error: '' })));
-admin.post('/login', rateLimit({ windowMs: 15 * 60e3, limit: 10, skipSuccessfulRequests: true, message: 'Too many attempts. Wait 15 minutes and try again.' }), (req, res) => {
-  const u = db.prepare('SELECT * FROM users WHERE username = ?').get(String(req.body.username ?? '').trim());
+admin.post('/login', rateLimit({ windowMs: 15 * 60e3, limit: 10, store: new HitStore('login'), skipSuccessfulRequests: true, message: 'Too many attempts. Wait 15 minutes and try again.' }), async (req, res) => {
+  const u = await get('SELECT * FROM users WHERE username = ?', String(req.body.username ?? '').trim());
   const ok = checkPassword(String(req.body.password ?? '').slice(0, 200), u?.pass ?? DUMMY);
   if (!u || !ok) return res.status(401).render('admin/login', { error: 'Wrong username or password.' });
   const t = token();
-  db.prepare('DELETE FROM sessions WHERE expires < ?').run(Date.now());
-  db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(sha(t), u.id, Date.now() + WEEK);
+  await batch([['DELETE FROM sessions WHERE expires < ?', [Date.now()]], ['INSERT INTO sessions VALUES (?, ?, ?)', [sha(t), u.id, Date.now() + WEEK]]]);
   res.cookie('sid', t, { ...cookieOpts(req), maxAge: WEEK }).redirect('/admin');
 });
 admin.use((req, res, next) => (req.user ? next() : res.redirect('/admin/login')));
-admin.post('/logout', (req, res) => {
-  db.prepare('DELETE FROM sessions WHERE hash = ?').run(sha(req.cookies.sid));
+admin.post('/logout', async (req, res) => {
+  await run('DELETE FROM sessions WHERE hash = ?', sha(req.cookies.sid));
   res.clearCookie('sid', cookieOpts(req)).redirect('/admin/login');
 });
 
 /* ---------- one-time notices after a redirect ---------- */
 const NOTES = { saved: 'Saved.', added: 'Added.', deleted: 'Deleted.', copied: 'Copied. The copy is hidden until you switch it on.', password: 'Password changed. Other devices have been signed out.' };
-admin.use((req, res, next) => {
+admin.use(async (req, res, next) => {
   res.locals.note = Object.hasOwn(NOTES, String(req.query.done)) ? NOTES[req.query.done] : '';
-  res.locals.newOrders = db.prepare("SELECT count(*) n FROM orders WHERE status = 'new'").get().n;
+  res.locals.newOrders = (await get("SELECT count(*) n FROM orders WHERE status = 'new'")).n;
   next();
 });
 
 /* ---------- dashboard ---------- */
-admin.get('/', (req, res) => {
+admin.get('/', async (req, res) => {
   const low = parseCount(settings().low_stock, 'Low stock level') ?? 0;
-  const one = sql => db.prepare(sql).get().n;
-  res.render('admin/dashboard', {
-    title: 'Dashboard',
-    open: one("SELECT count(*) n FROM orders WHERE status IN ('confirmed', 'dispatched')"),
-    month: one("SELECT COALESCE(SUM(i.price * i.qty), 0) n FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.status <> 'cancelled' AND o.created_at >= datetime('now', '-30 days')"),
-    live: one('SELECT count(*) n FROM products WHERE active = 1'),
-    unpriced: one('SELECT count(*) n FROM products WHERE active = 1 AND price IS NULL'),
-    lowStock: db.prepare('SELECT id, name, pack, stock FROM products WHERE active = 1 AND stock <= ? ORDER BY stock LIMIT 10').all(low),
-    recent: listOrders('', [], 'LIMIT 6'),
-  });
+  const one = async sql => (await get(sql)).n;
+  const [open, month, live, unpriced, lowStock, recent] = await Promise.all([
+    one("SELECT count(*) n FROM orders WHERE status IN ('confirmed', 'dispatched')"),
+    one("SELECT COALESCE(SUM(i.price * i.qty), 0) n FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.status <> 'cancelled' AND o.created_at >= datetime('now', '-30 days')"),
+    one('SELECT count(*) n FROM products WHERE active = 1'),
+    one('SELECT count(*) n FROM products WHERE active = 1 AND price IS NULL'),
+    all('SELECT id, name, pack, stock FROM products WHERE active = 1 AND stock <= ? ORDER BY stock LIMIT 10', low),
+    listOrders('', [], 'LIMIT 6'),
+  ]);
+  res.render('admin/dashboard', { title: 'Dashboard', open, month, live, unpriced, lowStock, recent });
 });
 
 /* ---------- products and content: one form engine, described by data ---------- */
-const options = table => () => [['', 'None'], ...db.prepare(`SELECT id, name FROM ${table} ORDER BY sort, name`).all().map(r => [r.id, r.name])];
+const options = table => async () => [['', 'None'], ...(await all(`SELECT id, name FROM ${table} ORDER BY sort, name`)).map(r => [r.id, r.name])];
 const TYPES = [['banners', 'Banners'], ['categories', 'Category grid'], ['featured', 'Featured products'], ['brands', 'Brand list'], ['text', 'Text and photo'], ['contact', 'Contact details']];
 const RICH = 'Leave an empty line between paragraphs. Start a line with "## " for a heading or "- " for a list. **Two stars** make bold. [Link text](/shop) makes a link.';
 const LINK = 'A page on this site, like /shop or /p/about, or a full https:// address.';
@@ -137,18 +138,20 @@ const RES = {
       { name: 'place', label: 'Where', type: 'select', options: () => [['header', 'Top menu'], ['footer', 'Footer']] }, active],
   },
 };
-admin.param('res', (req, res, next, name) => {
+admin.param('res', async (req, res, next, name) => {
   if (!Object.hasOwn(RES, name)) return next('router');
-  req.r = { key: name, ...RES[name] };
+  // Choices that come from the database are looked up here, once per request.
+  const fields = await Promise.all(RES[name].fields.map(async f => (f.options ? { ...f, options: await f.options() } : f)));
+  req.r = { key: name, ...RES[name], fields };
   next();
 });
-admin.param('id', (req, res, next, id) => {
+admin.param('id', async (req, res, next, id) => {
   if (!/^\d{1,9}$/.test(id)) return next('router');
-  req.row = req.r && db.prepare(`SELECT * FROM ${req.r.key} WHERE id = ?`).get(id);
+  req.row = req.r && await get(`SELECT * FROM ${req.r.key} WHERE id = ?`, id);
   return req.r && !req.row ? next('router') : next();
 });
 const RP = '/:res';
-const photosOf = id => db.prepare('SELECT * FROM product_images WHERE product_id = ? ORDER BY sort, id').all(id);
+const photosOf = id => all('SELECT * FROM product_images WHERE product_id = ? ORDER BY sort, id', id);
 
 function readFields(r, body) {
   const out = {};
@@ -161,7 +164,7 @@ function readFields(r, body) {
     if (f.type === 'money') out[f.name] = parseMoney(v, f.label);
     else if (f.type === 'count') out[f.name] = parseCount(v, f.label, f);
     else if (f.type === 'select') {
-      if (!f.options().some(([k]) => String(k) === v)) throw new Invalid(`Choose a valid option for ${f.label}.`);
+      if (!f.options.some(([k]) => String(k) === v)) throw new Invalid(`Choose a valid option for ${f.label}.`);
       out[f.name] = f.ref ? Number(v) || null : v;
     } else if (f.type === 'url') {
       if (v && !safeUrl(v)) throw new Invalid(`${f.label} must start with / or https://`);
@@ -171,19 +174,13 @@ function readFields(r, body) {
   if (out.price != null && out.mrp != null && out.price > out.mrp) throw new Invalid('Wholesale price is higher than the MRP. Please check both.');
   return out;
 }
-function uniqueSlug(table, text) {
-  const base = slugify(text), has = db.prepare(`SELECT 1 FROM ${table} WHERE slug = ?`);
+async function uniqueSlug(table, text) {
+  const base = slugify(text);
   let s = base;
-  for (let i = 2; has.get(s); i++) s = `${base}-${i}`;
+  for (let i = 2; await get(`SELECT 1 FROM ${table} WHERE slug = ?`, s); i++) s = `${base}-${i}`;
   return s;
 }
-function insert(table, row) {
-  const k = Object.keys(row);
-  return db.prepare(`INSERT INTO ${table} (${k.join()}) VALUES (${k.map(x => '@' + x).join()})`).run(row).lastInsertRowid;
-}
-const update = (table, id, row) => db.prepare(`UPDATE ${table} SET ${Object.keys(row).map(k => `${k} = @${k}`).join()} WHERE id = @id`).run({ ...row, id });
-
-function productList(req, res) {
+async function productList(req, res) {
   const q = String(req.query.q ?? '').trim().slice(0, 80), show = String(req.query.show ?? '');
   const where = ["(p.name || ' ' || p.pack || ' ' || COALESCE(c.name, '') || ' ' || COALESCE(b.name, '')) LIKE ? ESCAPE '\\'"];
   const args = [`%${q.replace(/[\\%_]/g, '\\$&')}%`];
@@ -191,31 +188,30 @@ function productList(req, res) {
   if (show === 'hidden') where.push('p.active = 0');
   if (show === 'low') { where.push('p.stock <= ?'); args.push(parseCount(settings().low_stock, 'Low stock level') ?? 0); }
   const from = `FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN brands b ON b.id = p.brand_id WHERE ${where.join(' AND ')}`;
-  const count = db.prepare(`SELECT count(*) n ${from}`).get(...args).n, pages = Math.max(1, Math.ceil(count / 50));
+  const count = (await get(`SELECT count(*) n ${from}`, ...args)).n, pages = Math.max(1, Math.ceil(count / 50));
   const n = Math.min(pages, Math.max(1, parseInt(req.query.page) || 1));
-  const rows = db.prepare(`SELECT p.*, c.name category, b.name brand, COALESCE((SELECT file FROM product_images i WHERE i.product_id = p.id ORDER BY sort, id LIMIT 1), c.image) image
-    ${from} ORDER BY p.id DESC LIMIT 50 OFFSET ?`).all(...args, (n - 1) * 50);
+  const rows = await all(`SELECT p.*, c.name category, b.name brand, COALESCE((SELECT file FROM product_images i WHERE i.product_id = p.id ORDER BY sort, id LIMIT 1), c.image) image
+    ${from} ORDER BY p.id DESC LIMIT 50 OFFSET ?`, ...args, (n - 1) * 50);
   res.render('admin/products', { title: 'Products', rows, q, show, count, pages, n });
 }
-admin.post('/products/bulk', (req, res) => {
-  const set = db.prepare('UPDATE products SET price = ?, mrp = ?, stock = ? WHERE id = ?');
-  const get = db.prepare('SELECT name, price, mrp, stock FROM products WHERE id = ?');
-  db.transaction(() => {
-    for (const id of [req.body.ids ?? []].flat()) {
-      const p = get.get(id);
-      if (!p) continue;
-      const b = k => req.body[`${k}_${id}`];
+admin.post('/products/bulk', async (req, res) => {
+  const ids = [req.body.ids ?? []].flat().slice(0, 100);
+  await tx(async () => {
+    const rows = await all(`SELECT id, name, stock FROM products WHERE id IN (${ids.map(() => '?').join()})`, ...ids);
+    await batch(rows.map(p => {
+      const b = k => req.body[`${k}_${p.id}`];
       const price = parseMoney(b('price'), `${p.name}: price`), mrp = parseMoney(b('mrp'), `${p.name}: MRP`), stock = parseCount(b('stock'), `${p.name}: stock`);
       if (price != null && mrp != null && price > mrp) throw new Invalid(`${p.name}: wholesale price is higher than the MRP.`);
       // An order may have changed stock since this page loaded, so only write stock the admin actually edited.
-      set.run(price, mrp, String(b('stock') ?? '').trim() === String(b('was') ?? '') ? p.stock : stock, id);
-    }
-  })();
+      const same = String(b('stock') ?? '').trim() === String(b('was') ?? '');
+      return ['UPDATE products SET price = ?, mrp = ?, stock = ? WHERE id = ?', [price, mrp, same ? p.stock : stock, p.id]];
+    }));
+  });
   res.redirect('/admin/products?done=saved');
 });
 
-const form = (req, res, row, error = '') => res.status(error ? 400 : 200).render('admin/form', {
-  title: row.id ? `Edit ${req.r.one}` : `Add ${req.r.one}`, r: req.r, row, error, photos: row.id && req.r.key === 'products' ? photosOf(row.id) : [],
+const form = async (req, res, row, error = '') => res.status(error ? 400 : 200).render('admin/form', {
+  title: row.id ? `Edit ${req.r.one}` : `Add ${req.r.one}`, r: req.r, row, error, photos: row.id && req.r.key === 'products' ? await photosOf(row.id) : [],
 });
 const show = f => (f.type === 'money' ? rupees : v => v);
 
@@ -225,31 +221,40 @@ admin.use('/orders', orders);
 const setts = Router();
 admin.use('/settings', setts);
 admin.get('/account', (req, res) => res.render('admin/account', { title: 'Account', error: '' }));
-admin.post('/account', (req, res) => {
-  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+admin.post('/account', async (req, res) => {
+  const u = await get('SELECT * FROM users WHERE id = ?', req.user.id);
   const name = String(req.body.username ?? '').trim(), pw = String(req.body.password ?? '');
   const fail = error => res.status(400).render('admin/account', { title: 'Account', error });
   if (!checkPassword(String(req.body.current ?? '').slice(0, 200), u.pass)) return fail('Current password is wrong.');
   if (!/^[\w.@-]{3,60}$/.test(name)) return fail('Username needs 3 or more letters or numbers, without spaces.');
   if (pw.length < 10 || pw.length > 200) return fail('New password needs at least 10 characters.');
-  db.prepare('UPDATE users SET username = ?, pass = ? WHERE id = ?').run(name, hashPassword(pw), u.id);
-  db.prepare('DELETE FROM sessions WHERE user_id = ? AND hash <> ?').run(u.id, sha(req.cookies.sid));
+  await batch([['UPDATE users SET username = ?, pass = ? WHERE id = ?', [name, hashPassword(pw), u.id]],
+    ['DELETE FROM sessions WHERE user_id = ? AND hash <> ?', [u.id, sha(req.cookies.sid)]]]);
   res.redirect('/admin/account?done=password');
 });
+/** The whole database as SQL text, photos included. Logins in progress and attempt counts are left out. */
+async function* dump() {
+  const lit = v => (v == null ? 'NULL' : v instanceof ArrayBuffer ? `X'${Buffer.from(v).toString('hex')}'` : typeof v === 'string' ? `'${v.replaceAll("'", "''")}'` : String(v));
+  const line = (t, row) => `INSERT INTO ${t} (${Object.keys(row).join()}) VALUES (${Object.values(row).map(lit).join()});\n`;
+  const schema = await all("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'libsql_%' ORDER BY type = 'index', rowid");
+  yield 'PRAGMA foreign_keys = OFF;\nBEGIN;\n' + schema.map(x => `${x.sql};\n`).join('');
+  const tables = schema.filter(x => x.type === 'table' && !['photos', 'sessions', 'hits'].includes(x.name)).map(x => x.name);
+  const results = await client.batch(tables.map(t => `SELECT * FROM ${t}`), 'read');
+  for (const [i, t] of tables.entries()) for (const row of results[i].rows) yield line(t, row);
+  for (const { file } of await all('SELECT file FROM photos')) {
+    const row = await get('SELECT * FROM photos WHERE file = ?', file);
+    if (row) yield line('photos', row);
+  }
+  yield 'COMMIT;\n';
+}
 admin.get('/backup', async (req, res) => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'store-'));
-  const clean = () => fs.rmSync(tmp, { recursive: true, force: true });
-  try { await db.backup(path.join(tmp, 'store.db')); } catch (e) { clean(); throw e; }
-  res.attachment(`store-backup-${new Date().toISOString().slice(0, 10)}.tar.gz`);
-  const tar = spawn('tar', ['-czf', '-', '-C', tmp, 'store.db', '-C', DATA_DIR, 'uploads'], { stdio: ['ignore', 'pipe', 'inherit'] });
-  tar.on('error', e => { console.error(e); clean(); res.destroy(); });
-  tar.on('close', code => { clean(); if (code) res.destroy(); });
-  tar.stdout.pipe(res);
+  res.attachment(`store-backup-${new Date().toISOString().slice(0, 10)}.sql.gz`).type('application/gzip');
+  await pipeline(Readable.from(dump()), createGzip(), res);
 });
 
-admin.get(RP, (req, res) => {
+admin.get(RP, async (req, res) => {
   if (req.r.key === 'products') return productList(req, res);
-  res.render('admin/list', { title: req.r.title, r: req.r, rows: db.prepare(`SELECT * FROM ${req.r.key} ORDER BY ${req.r.key === 'menu' ? 'place DESC, ' : ''}sort, id`).all() });
+  res.render('admin/list', { title: req.r.title, r: req.r, rows: await all(`SELECT * FROM ${req.r.key} ORDER BY ${req.r.key === 'menu' ? 'place DESC, ' : ''}sort, id`) });
 });
 admin.get(`${RP}/new`, (req, res) => form(req, res, Object.fromEntries(req.r.fields.map(f => [f.name, f.default ?? '']))));
 admin.get(`${RP}/:id`, (req, res) => form(req, res, Object.fromEntries([['id', req.row.id], ['slug', req.row.slug], ...req.r.fields.filter(f => f.type !== 'photos').map(f => [f.name, show(f)(req.row[f.name])])])));
@@ -263,97 +268,100 @@ async function save(req, res) {
     const old = [];
     const image = r.fields.some(f => f.type === 'image');
     if (image && (fresh.length || req.body.image_remove)) { data.image = fresh[0] ?? null; old.push(row?.image, ...fresh.slice(1)); }
-    db.transaction(() => {
+    await tx(async () => {
       let id = row?.id;
-      if (id) update(r.key, id, data);
+      if (id) await update(r.key, id, data);
       else {
-        if (r.slug) data.slug = uniqueSlug(r.key, data[r.slug]);
-        if (r.sortable) data.sort = db.prepare(`SELECT COALESCE(MAX(sort), 0) + 1 n FROM ${r.key}`).get().n;
-        id = insert(r.key, data);
+        if (r.slug) data.slug = await uniqueSlug(r.key, data[r.slug]);
+        if (r.sortable) data.sort = (await get(`SELECT COALESCE(MAX(sort), 0) + 1 n FROM ${r.key}`)).n;
+        id = await insert(r.key, data);
       }
       if (r.key !== 'products') return;
-      for (const p of photosOf(id)) {
-        if ([req.body.photo_remove ?? []].flat().includes(String(p.id))) { db.prepare('DELETE FROM product_images WHERE id = ?').run(p.id); old.push(p.file); }
-        else db.prepare('UPDATE product_images SET sort = ? WHERE id = ?').run(req.body.photo_main === String(p.id) ? 0 : p.sort || 1, p.id);
-        if (req.body.photo_main && req.body.photo_main !== String(p.id)) db.prepare('UPDATE product_images SET sort = MAX(sort, 1) WHERE id = ?').run(p.id);
+      const main = req.body.photo_main, changes = [];
+      for (const p of await photosOf(id)) {
+        if ([req.body.photo_remove ?? []].flat().includes(String(p.id))) { changes.push(['DELETE FROM product_images WHERE id = ?', [p.id]]); old.push(p.file); }
+        else changes.push(['UPDATE product_images SET sort = ? WHERE id = ?', [main === String(p.id) ? 0 : p.sort || 1, p.id]]);
       }
-      const add = db.prepare('INSERT INTO product_images (product_id, file, sort) VALUES (?, ?, 1)');
-      for (const f of fresh) add.run(id, f);
-    })();
-    old.forEach(dropPhoto);
+      for (const f of fresh) changes.push(['INSERT INTO product_images (product_id, file, sort) VALUES (?, ?, 1)', [id, f]]);
+      await batch(changes);
+    });
+    await dropPhotos(old);
     res.redirect(`/admin/${r.key}?done=${row ? 'saved' : 'added'}`);
   } catch (e) {
-    fresh.forEach(dropPhoto);
+    await dropPhotos(fresh);
     if (!(e instanceof Invalid)) throw e;
     // Show the form again with what was typed.
     const typed = Object.fromEntries(r.fields.filter(f => !['image', 'photos'].includes(f.type)).map(f => [f.name, req.body[f.name] ?? '']));
-    form(req, res, { id: row?.id, slug: row?.slug, image: row?.image, ...typed }, e.message + (files.length ? ' Please choose your photos again.' : ''));
+    await form(req, res, { id: row?.id, slug: row?.slug, image: row?.image, ...typed }, e.message + (files.length ? ' Please choose your photos again.' : ''));
   }
 }
 const photos = upload.array('photos', 8);
+const UNLINK = {
+  categories: ['UPDATE products SET category_id = NULL WHERE category_id = ?'],
+  brands: ['UPDATE products SET brand_id = NULL WHERE brand_id = ?'],
+  products: ['DELETE FROM product_images WHERE product_id = ?', 'UPDATE order_items SET product_id = NULL WHERE product_id = ?'],
+};
 admin.post(RP, photos, save);
 admin.post(`${RP}/:id`, photos, save);
 
-admin.post(`${RP}/:id/delete`, (req, res) => {
-  const files = req.r.key === 'products' ? photosOf(req.row.id).map(p => p.file) : [req.row.image];
-  db.prepare(`DELETE FROM ${req.r.key} WHERE id = ?`).run(req.row.id);
-  files.forEach(dropPhoto);
+admin.post(`${RP}/:id/delete`, async (req, res) => {
+  const { key } = req.r, { id, image } = req.row;
+  const files = key === 'products' ? (await photosOf(id)).map(p => p.file) : [image];
+  // Links are cleared here as well as by foreign keys, which a hosted database may not enforce.
+  await batch([...(UNLINK[key] ?? []).map(sql => [sql, [id]]), [`DELETE FROM ${key} WHERE id = ?`, [id]]]);
+  await dropPhotos(files);
   res.redirect(`/admin/${req.r.key}?done=deleted`);
 });
-admin.post(`${RP}/:id/toggle`, (req, res) => {
-  update(req.r.key, req.row.id, { active: req.row.active ? 0 : 1 });
+admin.post(`${RP}/:id/toggle`, async (req, res) => {
+  await update(req.r.key, req.row.id, { active: req.row.active ? 0 : 1 });
   res.redirect(`/admin/${req.r.key}?done=saved`);
 });
-admin.post(`${RP}/:id/move`, (req, res, next) => {
+admin.post(`${RP}/:id/move`, async (req, res, next) => {
   if (!req.r.sortable) return next('router');
   const { key } = req.r;
-  const ids = db.prepare(`SELECT id FROM ${key} ${key === 'menu' ? 'WHERE place = ?' : ''} ORDER BY sort, id`).all(...(key === 'menu' ? [req.row.place] : [])).map(x => x.id);
+  const ids = (await all(`SELECT id FROM ${key} ${key === 'menu' ? 'WHERE place = ?' : ''} ORDER BY sort, id`, ...(key === 'menu' ? [req.row.place] : []))).map(x => x.id);
   const i = ids.indexOf(req.row.id), j = i + (req.body.dir === 'up' ? -1 : 1);
   if (ids[j] !== undefined) {
     [ids[i], ids[j]] = [ids[j], ids[i]];
-    const set = db.prepare(`UPDATE ${key} SET sort = ? WHERE id = ?`);
-    db.transaction(() => ids.forEach((id, n) => set.run(n + 1, id)))();
+    await batch(ids.map((id, n) => [`UPDATE ${key} SET sort = ? WHERE id = ?`, [n + 1, id]]));
   }
   res.redirect(`/admin/${key}`);
 });
-admin.post('/products/:id/copy', (req, res, next) => {
-  const p = db.prepare('SELECT * FROM products WHERE id = ?').get(req.params.id);
+admin.post('/products/:id/copy', async (req, res, next) => {
+  const p = await get('SELECT * FROM products WHERE id = ?', req.params.id);
   if (!p) return next('router');
   const { id, created_at, ...rest } = p;
-  const copies = photosOf(id).map(ph => {
-    const file = `${randomBytes(12).toString('hex')}.webp`;
-    fs.copyFileSync(path.join(UPLOADS, ph.file), path.join(UPLOADS, file));
-    return { file, sort: ph.sort };
-  });
-  const nid = db.transaction(() => {
-    const name = `${p.name} (copy)`;
-    const n = insert('products', { ...rest, name, slug: uniqueSlug('products', p.name), active: 0 });
-    copies.forEach(c => insert('product_images', { ...c, product_id: n }));
+  const nid = await tx(async () => {
+    const n = await insert('products', { ...rest, name: `${p.name} (copy)`, slug: await uniqueSlug('products', p.name), active: 0 });
+    await batch((await photosOf(id)).flatMap(ph => {
+      const file = photoName();
+      return [['INSERT INTO photos SELECT ?, data FROM photos WHERE file = ?', [file, ph.file]], ['INSERT INTO product_images (product_id, file, sort) VALUES (?, ?, ?)', [n, file, ph.sort]]];
+    }));
     return n;
-  })();
+  });
   res.redirect(`/admin/products/${nid}?done=copied`);
 });
 
 /* ---------- orders ---------- */
 function listOrders(where, args, tail) {
-  return db.prepare(`SELECT o.*, (SELECT COALESCE(SUM(price * qty), 0) FROM order_items WHERE order_id = o.id) + COALESCE(o.delivery, 0) total,
+  return all(`SELECT o.*, (SELECT COALESCE(SUM(price * qty), 0) FROM order_items WHERE order_id = o.id) + COALESCE(o.delivery, 0) total,
     (SELECT count(*) FROM order_items WHERE order_id = o.id) lines, (SELECT count(*) FROM order_items WHERE order_id = o.id AND price IS NULL) unpriced
-    FROM orders o ${where} ORDER BY o.id DESC ${tail}`).all(...args);
+    FROM orders o ${where} ORDER BY o.id DESC ${tail}`, ...args);
 }
-orders.param('id', (req, res, next, id) => {
-  req.order = /^\d{1,9}$/.test(id) && db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+orders.param('id', async (req, res, next, id) => {
+  req.order = /^\d{1,9}$/.test(id) && await get('SELECT * FROM orders WHERE id = ?', id);
   return req.order ? next() : next('router');
 });
-const itemsOf = id => db.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id').all(id);
+const itemsOf = id => all('SELECT * FROM order_items WHERE order_id = ? ORDER BY id', id);
 /** Move stock for one line. Positive qty takes from stock, negative puts it back. */
-function takeStock(item, qty) {
+async function takeStock(item, qty) {
   if (!item.product_id || !qty) return;
-  const p = db.prepare('SELECT stock FROM products WHERE id = ?').get(item.product_id);
-  if (p?.stock == null) return;
-  if (p.stock < qty) throw new Invalid(`Only ${p.stock} of ${item.name} left in stock.`);
-  db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?').run(qty, item.product_id);
+  const { rowsAffected } = await run('UPDATE products SET stock = stock - ? WHERE id = ? AND stock IS NOT NULL AND stock >= ?', qty, item.product_id, qty);
+  if (rowsAffected) return;
+  const p = await get('SELECT stock FROM products WHERE id = ?', item.product_id);
+  if (p?.stock != null) throw new Invalid(`Only ${p.stock} of ${item.name} left in stock.`);
 }
-orders.get('/', (req, res) => {
+orders.get('/', async (req, res) => {
   const status = STATUSES.includes(req.query.status) ? req.query.status : '', q = String(req.query.q ?? '').trim().slice(0, 60);
   const args = [], w = [];
   if (status) { w.push('o.status = ?'); args.push(status); }
@@ -362,63 +370,68 @@ orders.get('/', (req, res) => {
     args.push(...Array(3).fill(`%${q.replace(/[\\%_]/g, '\\$&')}%`));
   }
   const where = w.length ? `WHERE ${w.join(' AND ')}` : '';
-  const pages = Math.max(1, Math.ceil(db.prepare(`SELECT count(*) n FROM orders o ${where}`).get(...args).n / 50));
+  const pages = Math.max(1, Math.ceil((await get(`SELECT count(*) n FROM orders o ${where}`, ...args)).n / 50));
   const n = Math.min(pages, Math.max(1, parseInt(req.query.page) || 1));
-  const counts = Object.fromEntries(db.prepare('SELECT status, count(*) n FROM orders GROUP BY status').all().map(r => [r.status, r.n]));
-  res.render('admin/orders', { title: 'Orders', rows: listOrders(where, args, `LIMIT 50 OFFSET ${(n - 1) * 50}`), status, q, counts, pages, n });
+  const counts = Object.fromEntries((await all('SELECT status, count(*) n FROM orders GROUP BY status')).map(r => [r.status, r.n]));
+  res.render('admin/orders', { title: 'Orders', rows: await listOrders(where, args, `LIMIT 50 OFFSET ${(n - 1) * 50}`), status, q, counts, pages, n });
 });
-const orderPage = (req, res, error = '') => {
-  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.order.id), items = itemsOf(o.id);
+const orderPage = async (req, res, error = '') => {
+  const o = await get('SELECT * FROM orders WHERE id = ?', req.order.id), items = await itemsOf(o.id);
   res.status(error ? 400 : 200).render('admin/order', {
     title: `Order MA-${1000 + o.id}`, o, items, t: totals(items, o.delivery), error, wa: waLink(`91${o.phone}`, `Hello ${o.name}, about your order MA-${1000 + o.id} with ${settings().name}:`),
-    products: db.prepare('SELECT id, name, pack FROM products ORDER BY name').all(),
+    products: await all('SELECT id, name, pack FROM products ORDER BY name'),
   });
 };
 orders.get('/:id', (req, res) => orderPage(req, res));
-const guard = fn => (req, res) => {
-  try { db.transaction(() => fn(req))(); } catch (e) {
+const fresh = async req => { req.order = await get('SELECT * FROM orders WHERE id = ?', req.order.id) ?? {}; }; // re-read inside the transaction
+const guard = fn => async (req, res) => {
+  try { await tx(async () => { await fresh(req); await fn(req); }); } catch (e) {
     if (e instanceof Invalid) return orderPage(req, res, e.message);
     throw e;
   }
   res.redirect(`/admin/orders/${req.order.id}?done=saved`);
 };
-orders.post('/:id/status', guard(req => {
+orders.post('/:id/status', guard(async req => {
   const { status } = req.body, was = req.order.status;
   if (!STATUSES.includes(status)) throw new Invalid('Choose a status.');
-  if ((status === 'cancelled') !== (was === 'cancelled')) for (const i of itemsOf(req.order.id)) takeStock(i, status === 'cancelled' ? -i.qty : i.qty);
-  update('orders', req.order.id, { status });
+  if ((status === 'cancelled') !== (was === 'cancelled')) for (const i of await itemsOf(req.order.id)) await takeStock(i, status === 'cancelled' ? -i.qty : i.qty);
+  await update('orders', req.order.id, { status });
 }));
-orders.post('/:id/items', guard(req => {
+orders.post('/:id/items', guard(async req => {
   const { id, status } = req.order, live = status !== 'cancelled';
-  for (const i of itemsOf(id)) {
+  for (const i of await itemsOf(id)) {
     const qty = parseCount(req.body[`qty_${i.id}`], `${i.name}: quantity`) ?? 0, price = parseMoney(req.body[`price_${i.id}`], `${i.name}: price`);
-    if (live) takeStock(i, qty - i.qty);
-    if (qty) update('order_items', i.id, { qty, price });
-    else db.prepare('DELETE FROM order_items WHERE id = ?').run(i.id);
+    if (live) await takeStock(i, qty - i.qty);
+    if (qty === i.qty && price === i.price) continue;
+    if (qty) await update('order_items', i.id, { qty, price });
+    else await run('DELETE FROM order_items WHERE id = ?', i.id);
   }
-  const p = req.body.add_id && db.prepare('SELECT * FROM products WHERE id = ?').get(req.body.add_id);
+  const p = req.body.add_id && await get('SELECT * FROM products WHERE id = ?', req.body.add_id);
   if (p) {
     const item = { order_id: id, product_id: p.id, name: p.name, pack: p.pack, price: p.price, qty: parseCount(req.body.add_qty, 'Quantity', { min: 1, empty: 1 }) };
-    if (live) takeStock(item, item.qty);
-    insert('order_items', item);
+    if (live) await takeStock(item, item.qty);
+    await insert('order_items', item);
   }
-  if (!itemsOf(id).length) throw new Invalid('An order needs at least one item. To remove the whole order, delete it.');
-  update('orders', id, { delivery: parseMoney(req.body.delivery, 'Delivery') });
+  if (!(await itemsOf(id)).length) throw new Invalid('An order needs at least one item. To remove the whole order, delete it.');
+  await update('orders', id, { delivery: parseMoney(req.body.delivery, 'Delivery') });
 }));
-orders.post('/:id/details', guard(req => {
+orders.post('/:id/details', guard(async req => {
   const row = {};
   for (const [k, max, need] of [['name', 100, 1], ['phone', 10, 1], ['address', 400, 1], ['city', 60, 1], ['pincode', 6, 1], ['gstin', 15], ['payment', 60], ['note', 500], ['admin_note', 2000]]) {
     row[k] = String(req.body[k] ?? '').trim().slice(0, max);
     if (need && !row[k]) throw new Invalid('Name, phone, address, city and PIN code are needed.');
   }
   if (!/^\d{10}$/.test(row.phone)) throw new Invalid('Phone must be 10 digits.');
-  update('orders', req.order.id, row);
+  await update('orders', req.order.id, row);
 }));
-orders.post('/:id/delete', (req, res) => {
-  db.transaction(() => {
-    if (!['cancelled', 'delivered'].includes(req.order.status)) for (const i of itemsOf(req.order.id)) takeStock(i, -i.qty);
-    db.prepare('DELETE FROM orders WHERE id = ?').run(req.order.id);
-  })();
+orders.post('/:id/delete', async (req, res) => {
+  const { id } = req.order;
+  await tx(async () => {
+    await fresh(req);
+    if (!req.order.id) return; // already deleted
+    if (!['cancelled', 'delivered'].includes(req.order.status)) for (const i of await itemsOf(id)) await takeStock(i, -i.qty);
+    await batch([['DELETE FROM order_items WHERE order_id = ?', [id]], ['DELETE FROM orders WHERE id = ?', [id]]]);
+  });
   res.redirect('/admin/orders?done=deleted');
 });
 
@@ -471,11 +484,11 @@ setts.post('/:group', photos, async (req, res) => {
     const old = settings().logo;
     if (req.files?.length) out.logo = fresh = await savePhoto(req.files[0]);
     else if (req.body.image_remove) out.logo = DEFAULTS.logo;
-    saveSettings(out);
-    if (out.logo && out.logo !== old) dropPhoto(old);
+    await saveSettings(out);
+    if (out.logo && out.logo !== old) await dropPhotos([old]);
     res.redirect(`/admin/settings/${req.params.group}?done=saved`);
   } catch (e) {
-    dropPhoto(fresh);
+    await dropPhotos([fresh]);
     if (!(e instanceof Invalid)) throw e;
     settingsPage(req, res, { ...settings(), ...req.body }, e.message);
   }

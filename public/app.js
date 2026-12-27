@@ -45,7 +45,31 @@ for (const f of $$('[data-confirm]')) f.addEventListener('submit', e => {
   d.onclose = () => { if (d.returnValue === 'yes') f.submit(); };
   d.showModal();
 });
-for (const i of $$('[data-preview]')) i.addEventListener('change', () => {
+/* Hosts such as Vercel refuse uploads over 4.5 MB, so big photos are made smaller here before they are sent. */
+const MAX_UPLOAD = 4.2e6;
+async function shrink(file) {
+  if (file.size < 400e3) return file;
+  try {
+    const img = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
+    const g = c.getContext('2d'), blob = type => new Promise(r => c.toBlob(r, type, .85));
+    g.drawImage(img, 0, 0, c.width, c.height);
+    let b = await blob('image/webp');
+    if (b?.type !== 'image/webp') { // Safari cannot make WebP; JPEG needs a solid background
+      g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      b = await blob('image/jpeg');
+    }
+    return b && b.size < file.size ? new File([b], file.name, { type: b.type }) : file;
+  } catch { return file; }
+}
+for (const i of $$('[data-preview]')) i.addEventListener('change', async () => {
+  const buttons = $$('button', i.form), dt = new DataTransfer();
+  for (const b of buttons) b.disabled = true;
+  for (const file of [...i.files]) dt.items.add(await shrink(file));
+  i.files = dt.files;
+  for (const b of buttons) b.disabled = false;
+  i.setCustomValidity([...i.files].reduce((n, f) => n + f.size, 0) > MAX_UPLOAD ? 'These photos are too large to send together. Please choose fewer or smaller ones.' : '');
+  i.reportValidity();
   i.parentElement.querySelector('.previews')?.remove();
   const box = document.createElement('div');
   box.className = 'previews';

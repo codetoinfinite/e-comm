@@ -1,6 +1,6 @@
 # Murlidhar Assumal store
 
-Website and admin panel in one Node.js app. Needs Node 22 or newer.
+Website and admin panel in one Node.js app. Needs Node 24.
 
     npm install
     npm start
@@ -11,22 +11,37 @@ Website and admin panel in one Node.js app. Needs Node 22 or newer.
 The first start creates the login `admin` and prints its password once. Change it under Account and backup.
 Lost it? Run `npm run reset-password`.
 
+## Put it on Vercel
+
+1. In the Vercel project, open Storage and add **Turso Cloud**. Pick the region nearest your customers and connect it
+   to this project for Production. That sets `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
+2. In Settings > Environment Variables, add `ADMIN_PASSWORD` with a strong password. It is used once, to create the
+   login `admin`. Without it, a random password is printed in the first request's log.
+3. Redeploy. The tables and starting content are created on the first request.
+
+`vercel.json` runs the app in Mumbai (`bom1`). If the database is in another region, use the Vercel region nearest to it.
+
 ## Data
 
-Everything lives in `data/`: the database and uploaded photos. Admin > Account and backup downloads a copy.
-To restore, stop the app, put the backup's files into `data/`, and start it again.
+Products, orders, settings and photos all live in one database: Turso when `TURSO_DATABASE_URL` is set, otherwise the
+file `data/store.db`.
+
+Admin > Account and backup downloads everything as `store-backup-DATE.sql.gz`. To restore it into a new, empty database:
+
+    gunzip store-backup-DATE.sql.gz
+    turso db create NEW-NAME --from-dump store-backup-DATE.sql    # Turso
+    sqlite3 data/store.db < store-backup-DATE.sql                 # local file; move the old one away first
 
 ## Settings for hosting
 
 | Variable | Use |
 | --- | --- |
-| `PORT` | Port, default 3000 |
-| `DATA_DIR` | Data folder, default `./data` |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Hosted database. Required on Vercel |
 | `ADMIN_PASSWORD` | First admin password, instead of a random one |
-| `NODE_ENV=production` | Secure cookies; needs HTTPS |
-| `TRUST_PROXY=1` | Set when behind one reverse proxy, such as nginx |
-
-Use a server or VPS with a permanent disk and HTTPS. Hosts that wipe the disk on each deploy will lose products and orders.
+| `PORT` | Port, default 3000 |
+| `DATA_DIR` | Folder for the local database, default `./data` |
+| `NODE_ENV=production` | Secure cookies; needs HTTPS. Automatic on Vercel |
+| `TRUST_PROXY=1` | Set when behind one reverse proxy, such as nginx. Automatic on Vercel |
 
 ## Tests
 
