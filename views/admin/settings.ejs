@@ -1,0 +1,7 @@
+<%- include('head') %>
+<h1>Settings</h1>
+<nav class="tabs" aria-label="Settings"><% for (const [k, l] of [['business', 'Business details'], ['look', 'Look'], ['selling', 'Orders and prices'], ['texts', 'Notices and Google']]) { %><a href="/admin/settings/<%= k %>"<% if (k === group) { %> aria-current="page"<% } %>><%= l %></a><% } %></nav>
+<% if (error) { %><p class="error box" role="alert"><%= error %></p><% } %>
+<form class="fields" method="post" enctype="multipart/form-data" action="/admin/settings/<%= group %>" data-once>
+<%- include('fields', { photos: [] }) %><p class="savebar"><button class="btn">Save</button></p></form>
+<%- include('foot') %>

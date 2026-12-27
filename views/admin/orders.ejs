@@ -1,0 +1,6 @@
+<%- include('head') %>
+<h1>Orders</h1>
+<nav class="tabs" aria-label="Order status"><a href="/admin/orders"<% if (!status) { %> aria-current="page"<% } %>>All</a><% for (const x of STATUSES) { %><a href="/admin/orders?status=<%= x %>"<% if (x === status) { %> aria-current="page"<% } %>><%= x[0].toUpperCase() + x.slice(1) %><%= counts[x] ? ` (${counts[x]})` : '' %></a><% } %></nav>
+<form class="tools" action="/admin/orders"><% if (status) { %><input type="hidden" name="status" value="<%= status %>"><% } %><input type="search" name="q" value="<%= q %>" placeholder="Name, phone or order number" aria-label="Search orders"><button class="btn btn-line">Search</button></form>
+<% if (rows.length) { %><%- include('order-table') %><%- include('../partials/pager', { link: i => `/admin/orders?${new URLSearchParams({ q, status, page: i })}` }) %><% } else { %><p class="empty">No orders here.</p><% } %>
+<%- include('foot') %>

@@ -1,0 +1,14 @@
+<%- include('head') %>
+<h1>Dashboard</h1>
+<ul class="stats">
+  <li><a href="/admin/orders?status=new"><b><%= newOrders %></b> new orders</a></li>
+  <li><a href="/admin/orders"><b><%= open %></b> in progress</a></li>
+  <li><a href="/admin/orders"><b><%= money(month) %></b> ordered in the last 30 days</a></li>
+  <li><a href="/admin/products"><b><%= live %></b> products on the website</a></li>
+</ul>
+<% if (unpriced) { %><p class="note note-todo"><%= unpriced %> <%= unpriced === 1 ? 'product has' : 'products have' %> no price yet. <a href="/admin/products?show=unpriced">Add prices</a></p><% } %>
+<div class="title-row"><h2>Latest orders</h2><a class="btn" href="/admin/products/new">Add product</a></div>
+<% if (recent.length) { %><%- include('order-table', { rows: recent }) %><% } else { %><p class="muted">Orders from the website will appear here.</p><% } %>
+<h2>Low stock</h2>
+<% if (lowStock.length) { %><ul class="plain"><% for (const p of lowStock) { %><li><a href="/admin/products/<%= p.id %>"><%= p.name %><%= p.pack ? `, ${p.pack}` : '' %></a>: <%= p.stock %> left</li><% } %></ul><% } else { %><p class="muted">Nothing is running low. Only products with a stock number are counted.</p><% } %>
+<%- include('foot') %>

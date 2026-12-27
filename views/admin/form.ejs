@@ -1,0 +1,8 @@
+<%- include('head') %>
+<p class="crumbs"><a href="/admin/<%= r.key %>"><%= r.title %></a></p>
+<div class="title-row"><h1><%= title %></h1><% if (row.id && r.view) { %><a href="<%= r.view(row) %>">View on website</a><% } %></div>
+<% if (error) { %><p class="error box" role="alert"><%= error %></p><% } %>
+<form class="fields" method="post" enctype="multipart/form-data" action="/admin/<%= r.key %><%= row.id ? '/' + row.id : '' %>" data-once>
+<%- include('fields', { fields: r.fields }) %>
+<p class="savebar"><button class="btn"><%= row.id ? 'Save' : `Add ${r.one}` %></button> <a href="/admin/<%= r.key %>">Cancel</a></p></form>
+<%- include('foot') %>

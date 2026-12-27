@@ -1,0 +1,19 @@
+<%- include('partials/head') %>
+<% const field = (name, label, attrs = '', opt = false) => `<div class="field"><label for="${name}">${label}${opt ? ' <span class="muted">(optional)</span>' : ''}</label><input id="${name}" name="${name}" value="${esc(form[name] ?? '')}" ${attrs}${opt ? '' : ' required'}${errors[name] ? ` aria-invalid="true" aria-describedby="${name}-e"` : ''}>${errors[name] ? `<p class="error" id="${name}-e">${errors[name]}</p>` : ''}</div>`; %>
+<div class="wrap"><h1>Delivery details</h1>
+<% if (Object.keys(errors).length) { %><p class="error" role="alert">Please correct the marked fields.</p><% } %>
+<div class="checkout">
+<form action="/checkout" method="post" class="stack" data-once>
+  <%- field('name', 'Your name or shop name', 'autocomplete="name" maxlength="100"') %>
+  <%- field('phone', 'Mobile number', 'type="tel" autocomplete="tel-national" inputmode="tel" maxlength="20"') %>
+  <div class="field"><label for="address">Address</label><textarea id="address" name="address" rows="3" maxlength="400" autocomplete="street-address" required<% if (errors.address) { %> aria-invalid="true" aria-describedby="address-e"<% } %>><%= form.address %></textarea><% if (errors.address) { %><p class="error" id="address-e"><%= errors.address %></p><% } %></div>
+  <div class="pair"><%- field('city', 'City', 'autocomplete="address-level2" maxlength="60"') %><%- field('pincode', 'PIN code', 'autocomplete="postal-code" inputmode="numeric" maxlength="6"') %></div>
+  <%- field('gstin', 'GSTIN', 'maxlength="15" autocapitalize="characters" autocomplete="off"', true) %>
+  <% if (payments.length) { %><fieldset><legend>Payment</legend><% payments.forEach((p, i) => { %><label class="check"><input type="radio" name="payment" value="<%= p %>" required<% if (form.payment ? form.payment === p : i === 0) { %> checked<% } %>> <%= p %></label><% }) %><% if (errors.payment) { %><p class="error"><%= errors.payment %></p><% } %></fieldset><% } %>
+  <div class="field"><label for="note">Note <span class="muted">(optional)</span></label><textarea id="note" name="note" rows="2" maxlength="500"><%= form.note %></textarea></div>
+  <button class="btn btn-wide">Place order</button>
+</form>
+<aside class="panel"><h2>Your order</h2><ul class="plain mini"><% for (const l of lines) { %><li><span><%= l.qty %> × <%= l.name %></span> <span><%= l.price != null ? money(l.price * l.qty) : 'On request' %></span></li><% } %></ul>
+<%- include('partials/sums') %><p><a href="/cart">Change cart</a></p></aside>
+</div></div>
+<%- include('partials/foot') %>

@@ -1,0 +1,22 @@
+<%- include('head') %>
+<p class="crumbs"><a href="/admin/orders">Orders</a></p>
+<div class="print-only"><strong><%= s.name %></strong><br><span class="lines"><%= s.address %></span><br><%= s.phone %><% if (s.gstin) { %>, GSTIN <%= s.gstin %><% } %></div>
+<div class="title-row"><h1>Order MA-<%= 1000 + o.id %></h1><span class="tag tag-<%= o.status %>"><%= o.status %></span></div>
+<p class="muted">Placed <%= when(o.created_at) %></p>
+<% if (error) { %><p class="error box" role="alert"><%= error %></p><% } %>
+<div class="tools no-print">
+<form action="/admin/orders/<%= o.id %>/status" method="post"><label>Status <select name="status"><% for (const x of STATUSES) { %><option<% if (x === o.status) { %> selected<% } %>><%= x %></option><% } %></select></label> <button class="btn">Update status</button></form>
+<a class="btn btn-line" href="<%= wa %>">WhatsApp customer</a><button class="btn btn-line" type="button" data-print>Print</button></div>
+<h2>Items</h2>
+<form action="/admin/orders/<%= o.id %>/items" method="post">
+<div class="scroll"><table><thead><tr><th>Product</th><th>Quantity</th><th>Price ₹</th><th class="num">Amount</th></tr></thead><tbody>
+<% for (const i of items) { %><tr><td><%= i.name %><% if (i.pack) { %><br><span class="muted"><%= i.pack %></span><% } %></td><td><input class="small" name="qty_<%= i.id %>" value="<%= i.qty %>" inputmode="numeric" aria-label="Quantity of <%= i.name %>"></td><td><input class="small" name="price_<%= i.id %>" value="<%= rupees(i.price) %>" inputmode="decimal" aria-label="Price of <%= i.name %>"></td><td class="num"><%= i.price != null ? money(i.price * i.qty) : 'To price' %></td></tr><% } %>
+<tr class="no-print"><td><select name="add_id" aria-label="Add a product"><option value="">Add a product</option><% for (const p of products) { %><option value="<%= p.id %>"><%= p.name %><%= p.pack ? `, ${p.pack}` : '' %></option><% } %></select></td><td><input class="small" name="add_qty" inputmode="numeric" placeholder="1" aria-label="Quantity to add"></td><td></td><td></td></tr>
+</tbody><tfoot><tr><td colspan="2"></td><td><label>Delivery ₹ <input class="small" name="delivery" value="<%= rupees(o.delivery) %>" inputmode="decimal"></label></td><td class="num"><strong><%= money(t.total) %></strong><br><span class="muted">Total<%= t.unpriced ? ' so far' : '' %></span></td></tr></tfoot></table></div>
+<p class="no-print"><button class="btn">Save items</button> <span class="muted">Set a quantity to 0 to remove it. Stock adjusts by itself.</span></p></form>
+<h2>Customer</h2>
+<form class="fields" action="/admin/orders/<%= o.id %>/details" method="post">
+<% for (const [k, l, h, a] of [['name', 'Name', 1], ['phone', 'Phone', 1], ['address', 'Address', 0, 1], ['city', 'City', 1], ['pincode', 'PIN code', 1], ['gstin', 'GSTIN', 1], ['payment', 'Payment', 1], ['note', 'Customer note', 0, 1], ['admin_note', 'Private note, only you see this', 0, 1]]) { %><div class="field<%= h ? ' half' : '' %><%= k === 'admin_note' ? ' no-print' : '' %>"><label for="o-<%= k %>"><%= l %></label><% if (a) { %><textarea id="o-<%= k %>" name="<%= k %>" rows="2"><%= o[k] %></textarea><% } else { %><input id="o-<%= k %>" name="<%= k %>" value="<%= o[k] %>"><% } %></div><% } %>
+<p class="savebar no-print"><button class="btn">Save customer details</button></p></form>
+<form class="no-print" action="/admin/orders/<%= o.id %>/delete" method="post" data-confirm="Delete order MA-<%= 1000 + o.id %>? This cannot be undone."><button class="link danger">Delete this order</button></form>
+<%- include('foot') %>

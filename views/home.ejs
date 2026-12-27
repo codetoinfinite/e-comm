@@ -1,0 +1,33 @@
+<%- include('partials/head') %>
+<% let first = true; for (const x of sections) { %>
+<% if (x.type === 'banners' && banners.length) { %>
+<section class="banners" aria-label="Offers and news">
+  <% for (const b of banners) { %>
+  <div class="banner"><div class="wrap banner-in">
+    <div class="banner-text">
+      <<%= first ? 'h1' : 'h2' %> class="display"><%= b.title %></<%= first ? 'h1' : 'h2' %>><% first = false; %>
+      <% if (b.body) { %><p><%= b.body %></p><% } %>
+      <p class="actions"><% if (b.btn_label && b.btn_link) { %><a class="btn" href="<%= safeUrl(b.btn_link) %>"><%= b.btn_label %></a><% } %>
+      <a class="btn btn-line" href="<%= waLink(s.whatsapp) %>">WhatsApp us</a></p>
+    </div>
+    <% if (b.image) { %><img src="<%= img(b.image) %>" alt="" width="640" height="460"><% } %>
+  </div></div>
+  <% } %>
+</section>
+<% } else if (x.type !== 'banners') { %>
+<section class="wrap band">
+  <div class="band-head"><h2><%= x.title %></h2><% if (x.btn_label && x.btn_link && x.type !== 'text') { %><a href="<%= safeUrl(x.btn_link) %>"><%= x.btn_label %></a><% } %></div>
+  <% if (x.body && x.type !== 'text') { %><div class="prose"><%- rich(x.body) %></div><% } %>
+  <% if (x.type === 'categories') { %>
+  <ul class="cats"><% for (const c of cats) { %><li><a href="/shop?category=<%= c.slug %>"><img src="<%= img(c.image) %>" alt="" width="120" height="120"><span><strong><%= c.name %></strong><% if (c.brands) { %><small><%= c.brands %></small><% } %></span></a></li><% } %></ul>
+  <% } else if (x.type === 'featured') { %>
+  <ul class="grid"><% for (const p of featured) { %><%- include('partials/card', { p }) %><% } %></ul>
+  <% } else if (x.type === 'brands') { %>
+  <ul class="brands"><% for (const b of brands) { %><li><a href="/shop?brand=<%= b.slug %>"><% if (b.image) { %><img src="<%= img(b.image) %>" alt="<%= b.name %>" height="44"><% } else { %><%= b.name %><% } %></a></li><% } %></ul>
+  <% } else if (x.type === 'text') { %>
+  <div class="split<%= x.image ? ' has-pic' : '' %>"><div class="prose"><%- rich(x.body) %><% if (x.btn_label && x.btn_link) { %><p><a href="<%= safeUrl(x.btn_link) %>"><%= x.btn_label %></a></p><% } %></div>
+  <% if (x.image) { %><img src="<%= img(x.image) %>" alt="" loading="lazy"><% } %></div>
+  <% } else if (x.type === 'contact') { %><%- include('partials/contact') %><% } %>
+</section>
+<% } } %>
+<%- include('partials/foot') %>

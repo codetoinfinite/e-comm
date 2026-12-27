@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title><%= title && title !== s.meta_title ? `${title} | ${s.name}` : s.meta_title || s.name %></title>
+<meta name="description" content="<%= description || s.meta_description %>">
+<meta property="og:title" content="<%= title || s.name %>">
+<meta property="og:site_name" content="<%= s.name %>">
+<link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/base.css">
+<link rel="stylesheet" href="/store.css">
+<link rel="stylesheet" href="/theme.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<% if (s.announcement) { %><p class="notice-bar"><%= s.announcement %></p><% } %>
+<header class="site-head">
+  <div class="wrap head-row">
+    <a class="logo" href="/"><img src="<%= img(s.logo) %>" alt="<%= s.name %>, home" width="126" height="81"></a>
+    <nav class="main-nav" aria-label="Main">
+      <% for (const m of headerMenu) { %><a href="<%= safeUrl(m.url) %>"<% if (m.url === path) { %> aria-current="page"<% } %>><%= m.label %></a><% } %>
+    </nav>
+    <form class="search" action="/shop" role="search">
+      <input type="search" name="q" value="<%= q %>" placeholder="Search products or brands" aria-label="Search products or brands">
+      <button aria-label="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500 21 21"/></svg></button>
+    </form>
+    <a class="cart-link" href="/cart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h3l2.500 11h10L21 7.500H7"/><circle cx="9.500" cy="19.500" r="1.200"/><circle cx="17" cy="19.500" r="1.200"/></svg><span>Cart</span> <b data-cart-count<% if (!cartCount) { %> hidden<% } %>><%= cartCount %></b></a>
+  </div>
+</header>
+<main id="main">

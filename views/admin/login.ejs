@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<html lang="en-IN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Sign in | Admin</title>
+<link rel="icon" href="/img/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/theme.css?admin=1"></head>
+<body><main class="solo"><img src="<%= img(s.logo) %>" alt="<%= s.name %>" width="140">
+<h1>Admin sign in</h1><% if (error) { %><p class="error" role="alert"><%= error %></p><% } %>
+<form method="post" action="/admin/login" class="stack">
+<div class="field"><label for="u">Username</label><input id="u" name="username" autocomplete="username" required autofocus></div>
+<div class="field"><label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required></div>
+<button class="btn btn-wide">Sign in</button></form></main></body></html>

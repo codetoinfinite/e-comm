@@ -1,0 +1,30 @@
+<%- include('partials/head') %>
+<div class="wrap">
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/shop">Products</a><% if (p.category) { %> / <a href="/shop?category=<%= p.category_slug %>"><%= p.category %></a><% } %></nav>
+  <div class="product">
+    <div class="gallery">
+      <img class="gallery-main" src="<%= img(images[0]) %>" alt="<%= p.name %>" width="560" height="560">
+      <% if (images.length > 1) { %><div class="thumbs"><% images.forEach((f, i) => { %><a href="<%= img(f) %>" data-thumb aria-label="Photo <%= i + 1 %>"><img src="<%= img(f) %>" alt="" width="72" height="72"></a><% }) %></div><% } %>
+    </div>
+    <div>
+      <h1><%= p.name %></h1>
+      <p class="price price-big"><%= money(p.price) %><% if (p.mrp && p.mrp !== p.price) { %> <span class="mrp">MRP <%= money(p.mrp) %></span><% } %></p>
+      <dl class="facts">
+        <% if (p.brand) { %><div><dt>Brand</dt><dd><a href="/shop?brand=<%= p.brand_slug %>"><%= p.brand %></a></dd></div><% } %>
+        <% if (p.pack) { %><div><dt>Pack size</dt><dd><%= p.pack %></dd></div><% } %>
+        <% if (p.min_qty > 1) { %><div><dt>Minimum quantity</dt><dd><%= p.min_qty %></dd></div><% } %>
+        <% if (p.stock != null) { %><div><dt>Stock</dt><dd><%= p.stock ? `${p.stock} available` : 'Out of stock' %></dd></div><% } %>
+      </dl>
+      <% if (p.stock !== 0) { %>
+      <form class="buy" action="/cart/add" method="post" data-add>
+        <input type="hidden" name="id" value="<%= p.id %>">
+        <label>Quantity <input type="number" name="qty" value="<%= p.min_qty %>" min="1" max="<%= p.stock ?? 99999 %>" inputmode="numeric" required></label>
+        <button class="btn">Add to cart</button>
+      </form><% } %>
+      <p><a href="<%= waLink(s.whatsapp, `Hello, please send me the rate for ${p.name}${p.pack ? ` (${p.pack})` : ''}.`) %>">Ask about this on WhatsApp</a></p>
+      <div class="prose"><%- rich(p.description) %></div>
+    </div>
+  </div>
+  <% if (related.length) { %><section class="band"><div class="band-head"><h2>Similar products</h2></div><ul class="grid"><% for (const r of related) { %><%- include('partials/card', { p: r }) %><% } %></ul></section><% } %>
+</div>
+<%- include('partials/foot') %>

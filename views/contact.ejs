@@ -1,0 +1,5 @@
+<%- include('partials/head') %>
+<div class="wrap narrow"><h1>Contact</h1>
+<%- include('partials/contact') %>
+<p class="actions"><a class="btn" href="<%= waLink(s.whatsapp) %>">WhatsApp us</a><% if (s.phone) { %> <a class="btn btn-line" href="tel:+<%= digits(s.phone) %>">Call <%= s.phone %></a><% } %></p></div>
+<%- include('partials/foot') %>

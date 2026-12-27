@@ -1,0 +1,24 @@
+</main>
+<footer class="site-foot">
+  <div class="wrap foot-grid">
+    <div>
+      <strong class="foot-name"><%= s.name %></strong>
+      <p><%= s.footer_text %></p>
+      <% if (s.gstin) { %><p>GSTIN <%= s.gstin %></p><% } %>
+    </div>
+    <address><span class="lines"><%= s.address %></span></address>
+    <ul class="plain">
+      <% if (s.phone) { %><li><a href="tel:+<%= digits(s.phone) %>"><%= s.phone %></a></li><% } %>
+      <li><a href="<%= waLink(s.whatsapp) %>">WhatsApp <%= s.whatsapp %></a></li>
+      <% if (s.email) { %><li><a href="mailto:<%= s.email %>"><%= s.email %></a></li><% } %>
+      <% if (s.facebook) { %><li><a href="<%= s.facebook %>">Facebook</a></li><% } %>
+      <% if (s.instagram) { %><li><a href="<%= s.instagram %>">Instagram</a></li><% } %>
+    </ul>
+    <ul class="plain">
+      <% for (const m of footerMenu) { %><li><a href="<%= safeUrl(m.url) %>"><%= m.label %></a></li><% } %>
+    </ul>
+  </div>
+</footer>
+<div class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

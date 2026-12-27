@@ -1,0 +1,10 @@
+<% for (const f of fields) { const id = `f-${f.name}`, v = row[f.name] ?? ''; %>
+<div class="field<%= f.half ? ' half' : '' %>">
+<% if (f.type === 'checkbox') { %><label class="check"><input type="checkbox" name="<%= f.name %>" value="1"<% if (v && v !== '0') { %> checked<% } %>> <%= f.label %></label>
+<% } else { %><label for="<%= id %>"><%= f.label %></label>
+<% if (f.type === 'textarea') { %><textarea id="<%= id %>" name="<%= f.name %>" rows="<%= f.rows || 5 %>" maxlength="<%= f.max %>"><%= v %></textarea>
+<% } else if (f.type === 'select') { %><select id="<%= id %>" name="<%= f.name %>"><% for (const [k, l] of f.options()) { %><option value="<%= k %>"<% if (String(k) === String(v)) { %> selected<% } %>><%= l %></option><% } %></select>
+<% } else if (f.type === 'image') { %><% if (v) { %><img class="now" src="<%= img(v) %>" alt="Current photo" width="120"><label class="check"><input type="checkbox" name="image_remove" value="1"> <%= f.name === 'logo' ? 'Go back to the original logo' : 'Remove this photo' %></label><% } %><input id="<%= id %>" type="file" name="photos" accept="image/*" data-preview>
+<% } else if (f.type === 'photos') { %><% if (photos.length) { %><ul class="photos"><% photos.forEach((p, i) => { %><li><img src="<%= img(p.file) %>" alt="Photo <%= i + 1 %>" width="110" height="110"><label class="check"><input type="radio" name="photo_main" value="<%= p.id %>"<% if (!i) { %> checked<% } %>> Main</label><label class="check"><input type="checkbox" name="photo_remove" value="<%= p.id %>"> Remove</label></li><% }) %></ul><% } %><input id="<%= id %>" type="file" name="photos" accept="image/*" multiple data-preview><small class="muted">Up to 8 at a time, 10 MB each.</small>
+<% } else { %><input id="<%= id %>" name="<%= f.name %>" value="<%= v %>" type="<%= f.type === 'color' ? 'color' : 'text' %>"<% if (f.type === 'money') { %> inputmode="decimal"<% } else if (f.type === 'count') { %> inputmode="numeric"<% } if (f.required) { %> required<% } if (f.max) { %> maxlength="<%= f.max %>"<% } %>><% } } %>
+<% if (f.help) { %><small class="muted"><%= f.help %></small><% } %></div><% } %>

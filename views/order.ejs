@@ -1,0 +1,14 @@
+<%- include('partials/head') %>
+<div class="wrap narrow">
+<h1>Order MA-<%= 1000 + o.id %></h1>
+<% if (o.status === 'new') { %><p class="lead">We have your order. Send it to us on WhatsApp too, so we can confirm it faster.</p>
+<p><a class="btn" href="<%= wa %>">Send order on WhatsApp</a></p>
+<% } else { %><p class="lead">Status: <strong><%= o.status %></strong></p><p><a class="btn btn-line" href="<%= wa %>">Ask about this order</a></p><% } %>
+<div class="panel"><ul class="plain mini"><% for (const i of items) { %><li><span><%= i.qty %> × <%= i.name %><%= i.pack ? `, ${i.pack}` : '' %></span> <span><%= i.price != null ? money(i.price * i.qty) : 'On request' %></span></li><% } %></ul>
+<%- include('partials/sums', { sum: { ...t, delivery: o.delivery } }) %></div>
+<dl class="facts"><div><dt>Placed</dt><dd><%= when(o.created_at) %></dd></div>
+<div><dt>Deliver to</dt><dd><%= o.name %>, <%= o.phone %><br><span class="lines"><%= o.address %></span><br><%= o.city %> <%= o.pincode %></dd></div>
+<% if (o.payment) { %><div><dt>Payment</dt><dd><%= o.payment %></dd></div><% } %></dl>
+<p class="muted">Keep this page's link to check your order status later.</p>
+</div>
+<%- include('partials/foot') %>

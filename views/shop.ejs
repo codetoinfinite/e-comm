@@ -1,0 +1,26 @@
+<%- include('partials/head') %>
+<div class="wrap shop">
+  <aside aria-label="Filters">
+    <details class="filters" open>
+      <summary>Filter</summary>
+      <h2>Category</h2>
+      <ul class="plain"><li><a href="<%= url({ category: '' }) %>"<% if (!f.category) { %> aria-current="true"<% } %>>All categories</a></li>
+      <% for (const c of cats) { %><li><a href="<%= url({ category: c.slug }) %>"<% if (f.category === c.slug) { %> aria-current="true"<% } %>><%= c.name %></a></li><% } %></ul>
+      <h2>Brand</h2>
+      <ul class="plain"><li><a href="<%= url({ brand: '' }) %>"<% if (!f.brand) { %> aria-current="true"<% } %>>All brands</a></li>
+      <% for (const b of brands) { %><li><a href="<%= url({ brand: b.slug }) %>"<% if (f.brand === b.slug) { %> aria-current="true"<% } %>><%= b.name %></a></li><% } %></ul>
+    </details>
+  </aside>
+  <div>
+    <div class="band-head"><h1><%= heading %></h1>
+      <form action="/shop" class="sort"><% for (const k of ['q', 'category', 'brand']) if (f[k]) { %><input type="hidden" name="<%= k %>" value="<%= f[k] %>"><% } %>
+        <label>Sort by <select name="sort" data-submit><% for (const [k, l] of [['name', 'Name'], ['new', 'Newest'], ['low', 'Price, low to high'], ['high', 'Price, high to low']]) { %><option value="<%= k %>"<% if (f.sort === k) { %> selected<% } %>><%= l %></option><% } %></select></label>
+        <noscript><button class="btn btn-line">Sort</button></noscript></form>
+    </div>
+    <p class="muted"><%= count %> <%= count === 1 ? 'product' : 'products' %><% if (f.q && (f.category || f.brand)) { %> matching “<%= f.q %>”<% } %></p>
+    <% if (list.length) { %><ul class="grid"><% for (const p of list) { %><%- include('partials/card', { p }) %><% } %></ul>
+    <% } else { %><div class="empty"><p>No products match. Try another word, or ask us: we may have it at the shop.</p><p class="actions"><a class="btn" href="/shop">See all products</a> <a class="btn btn-line" href="<%= waLink(s.whatsapp, f.q ? `Do you have ${f.q}?` : '') %>">Ask on WhatsApp</a></p></div><% } %>
+    <%- include('partials/pager', { link: i => url({ page: i }) }) %>
+  </div>
+</div>
+<%- include('partials/foot') %>

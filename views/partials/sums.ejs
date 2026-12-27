@@ -1,0 +1,6 @@
+<dl class="sums">
+  <% const none = sum.unpriced && !sum.subtotal; if (!none) { %><div><dt>Products<%= sum.unpriced ? ' with a price' : '' %></dt><dd><%= money(sum.subtotal) %></dd></div><% } %>
+  <% if (sum.unpriced) { %><div><dt><%= sum.unpriced %> <%= sum.unpriced === 1 ? 'product' : 'products' %> to be priced</dt><dd>We confirm the rate</dd></div><% } %>
+  <div><dt>Delivery</dt><dd><%= sum.delivery == null ? 'Confirmed after ordering' : sum.delivery ? money(sum.delivery) : 'Free' %></dd></div>
+  <div class="total"><dt>Total<%= sum.unpriced || sum.delivery == null ? (none ? '' : ' so far') : '' %></dt><dd><%= none ? 'To be confirmed' : money(sum.total) %></dd></div>
+</dl>

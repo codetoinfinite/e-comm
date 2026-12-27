@@ -1,0 +1,11 @@
+<%- include('head') %>
+<div class="title-row"><h1><%= r.title %></h1><a class="btn" href="/admin/<%= r.key %>/new">Add <%= r.one %></a></div>
+<% if (r.intro) { %><p class="muted"><%= r.intro %></p><% } %>
+<% if (!rows.length) { %><p class="empty">Nothing here yet.</p><% } else { %>
+<ul class="rows"><% rows.forEach((x, i) => { const u = `/admin/${r.key}/${x.id}`, name = x[r.label]; %><li<% if (!x.active) { %> class="off"<% } %>>
+<span class="order"><% for (const [d, l, no] of [['up', 'up', !rows[i - 1] || (x.place && rows[i - 1].place !== x.place)], ['down', 'down', !rows[i + 1] || (x.place && rows[i + 1].place !== x.place)]]) { %><form action="<%= u %>/move" method="post"><input type="hidden" name="dir" value="<%= d %>"><button class="arrow" aria-label="Move <%= name %> <%= l %>"<% if (no) { %> disabled<% } %>><svg viewBox="0 0 16 16" aria-hidden="true"><path d="<%= d === 'up' ? 'M3 10l5-5 5 5' : 'M3 6l5 5 5-5' %>"/></svg></button></form><% } %></span>
+<% if (x.image) { %><img src="<%= img(x.image) %>" alt="" width="44" height="44"><% } %>
+<a class="row-name" href="<%= u %>"><%= name %><% if (r.detail) { %><small class="muted"><%= r.detail(x) %></small><% } %></a>
+<span class="acts"><form action="<%= u %>/toggle" method="post"><button class="link" aria-label="<%= x.active ? 'Hide' : 'Show' %> <%= name %>"><%= x.active ? 'Shown' : 'Hidden' %></button></form><a href="<%= u %>">Edit</a>
+<form action="<%= u %>/delete" method="post" data-confirm="Delete “<%= name %>”? <%= r.onDelete || '' %>"><button class="link danger">Delete</button></form></span></li><% }) %></ul><% } %>
+<%- include('foot') %>

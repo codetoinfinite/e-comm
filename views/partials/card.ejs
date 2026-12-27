@@ -1,0 +1,13 @@
+<li class="card">
+  <a class="card-main" href="/product/<%= p.slug %>">
+    <span class="card-pic"><img src="<%= img(p.image) %>" alt="" loading="lazy" width="200" height="200"></span>
+    <span class="card-name"><%= p.name %></span>
+    <% if (p.pack) { %><span class="muted"><%= p.pack %></span><% } %>
+  </a>
+  <p class="price"><%= money(p.price) %><% if (p.mrp && p.mrp !== p.price) { %> <span class="mrp">MRP <%= money(p.mrp) %></span><% } %></p>
+  <% if (p.stock === 0) { %><p class="muted">Out of stock</p><% } else { %>
+  <form action="/cart/add" method="post" data-add>
+    <input type="hidden" name="id" value="<%= p.id %>">
+    <button class="btn btn-line" aria-label="Add <%= p.name %> to cart">Add <%= p.min_qty > 1 ? p.min_qty : '' %> to cart</button>
+  </form><% } %>
+</li>

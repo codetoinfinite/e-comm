@@ -1,0 +1,13 @@
+<div class="contact-grid">
+  <div>
+    <address><span class="lines"><%= s.address %></span></address>
+    <% if (s.map_link) { %><p><a href="<%= s.map_link %>">Open in Google Maps</a></p><% } %>
+    <% if (s.hours) { %><p class="lines"><%= s.hours %></p><% } %>
+  </div>
+  <dl class="facts">
+    <% if (s.phone) { %><div><dt><%= s.contact_person || 'Phone' %></dt><dd><a href="tel:+<%= digits(s.phone) %>"><%= s.phone %></a></dd></div><% } %>
+    <div><dt>WhatsApp</dt><dd><a href="<%= waLink(s.whatsapp) %>"><%= s.whatsapp %></a></dd></div>
+    <% if (s.email) { %><div><dt>Email</dt><dd><a href="mailto:<%= s.email %>"><%= s.email %></a></dd></div><% } %>
+    <% if (s.gstin) { %><div><dt>GSTIN</dt><dd><%= s.gstin %></dd></div><% } %>
+  </dl>
+</div>
